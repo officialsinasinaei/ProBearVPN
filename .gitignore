@@ -21,7 +21,12 @@ third_party/openvpn3/*.tar.gz
 __pycache__/
 *.pyc
 
-# Signing keys (never commit release keystores)
+# Signing keys & secrets (never commit release keystores or env files)
+*.env*
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pem
+*.key
 signing.properties

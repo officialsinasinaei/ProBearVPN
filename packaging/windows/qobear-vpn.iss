@@ -3,7 +3,9 @@
 ; and registers/starts the QobearVpnDaemon Windows Service.
 
 #define MyAppName "QobearVPN"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
 #define MyAppPublisher "Qorvhex"
 #define MyAppExeName "QobearVPN.exe"
 #define MyDaemonExeName "qobear-daemon.exe"
@@ -26,7 +28,7 @@ WizardStyle=modern
 SetupIconFile=qobear.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 OutputDir=dist
-OutputBaseFilename=QobearVPN-Setup-{#MyAppVersion}
+OutputBaseFilename=QobearVPN-Setup-{#MyAppVersion}-win-x64
 CloseApplications=yes
 RestartApplications=no
 

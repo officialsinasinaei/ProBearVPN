@@ -116,12 +116,39 @@ void print_usage() {
     std::cout << "Usage: qobear-daemon [options]\n"
               << "  --console          Run in foreground console mode\n"
               << "  --endpoint <path>  Override IPC pipe/socket path\n"
+              << "  --smoke-test       Verify native runtime & wintun.dll and exit\n"
 #ifdef _WIN32
               << "  --service          Run as Windows Service (default when launched by SCM)\n"
               << "  --install          Install and start QobearVpnDaemon Windows Service\n"
               << "  --uninstall        Stop and uninstall QobearVpnDaemon Windows Service\n"
 #endif
               << "  --help             Show this help\n";
+}
+
+int run_smoke_test() {
+#ifdef _WIN32
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    wchar_t exe_path[MAX_PATH]{};
+    DWORD len = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+    std::wstring dll_path = L"wintun.dll";
+    if (len > 0 && len < MAX_PATH) {
+        std::wstring dir(exe_path, len);
+        auto pos = dir.find_last_of(L"\\/");
+        if (pos != std::wstring::npos) {
+            dll_path = dir.substr(0, pos + 1) + L"wintun.dll";
+        }
+    }
+    HMODULE wintun = LoadLibraryW(dll_path.c_str());
+    if (!wintun) {
+        std::cerr << "{\"status\":\"error\",\"wintun_loaded\":false,\"error\":\"Failed to load wintun.dll\"}\n";
+        return 1;
+    }
+    FreeLibrary(wintun);
+#endif
+    qobear::OvpnEngine engine;
+    (void)engine;
+    std::cout << "{\"status\":\"ok\",\"wintun_loaded\":true}\n";
+    return 0;
 }
 
 }  // namespace
@@ -139,12 +166,15 @@ int main(int argc, char** argv) {
     bool install_mode = false;
     bool uninstall_mode = false;
     bool service_mode = false;
+    bool smoke_test = false;
     std::string endpoint = qobear::IpcServer::kDefaultEndpoint;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--console") {
             console_mode = true;
+        } else if (arg == "--smoke-test") {
+            smoke_test = true;
         } else if (arg == "--service") {
             service_mode = true;
         } else if (arg == "--install") {
@@ -161,7 +191,9 @@ int main(int argc, char** argv) {
 
     int rc = 0;
 #ifdef _WIN32
-    if (install_mode) {
+    if (smoke_test) {
+        rc = run_smoke_test();
+    } else if (install_mode) {
         rc = qobear::install_windows_service();
     } else if (uninstall_mode) {
         rc = qobear::uninstall_windows_service();

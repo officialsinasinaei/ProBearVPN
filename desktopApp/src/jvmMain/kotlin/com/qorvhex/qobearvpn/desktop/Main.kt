@@ -15,6 +15,8 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.runtime.withFrameNanos
+import com.qorvhex.qobearvpn.desktop.ipc.DaemonIpcClient
 import com.qorvhex.qobearvpn.desktop.ipc.DaemonIpcTunnelEngine
 import com.qorvhex.qobearvpn.desktop.storage.DesktopVaultStorage
 import com.qorvhex.qobearvpn.model.ConnectionPhase
@@ -34,8 +36,11 @@ import java.awt.Window
 import java.io.File
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
+import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import javax.imageio.ImageIO
+import kotlin.concurrent.thread
+import kotlin.system.exitProcess
 
 private class SingleInstanceGuard(dataDir: File) {
     private val channel: FileChannel?
@@ -100,10 +105,103 @@ private fun applyWindowsDarkTitleBar(awtWindow: Window, dark: Boolean) {
     }
 }
 
-fun main() {
-    val defaultDataDir = PlatformContext.defaultDataDir()
+private fun resolveSmokeDaemonExe(): File? {
+    val appDir = runCatching {
+        File(MainKt::class.java.protectionDomain.codeSource.location.toURI()).parentFile
+    }.getOrNull()
+    val candidates = listOfNotNull(
+        appDir?.let { File(it, "qobear-daemon.exe") },
+        appDir?.parentFile?.let { File(it, "qobear-daemon.exe") },
+        File(System.getProperty("user.dir"), "qobear-daemon.exe"),
+        File(System.getProperty("user.dir"), "daemon/build/qobear-daemon.exe"),
+        File(System.getProperty("user.dir"), "daemon/build/Release/qobear-daemon.exe"),
+    )
+    return candidates.firstOrNull { it.isFile }
+}
+
+private fun runDaemonSmokeAndIpcCheck(): Boolean {
+    val daemonExe = resolveSmokeDaemonExe()
+    if (daemonExe == null) {
+        System.err.println("SMOKE_TEST_FAIL: qobear-daemon.exe not found")
+        return false
+    }
+    val wintunDll = File(daemonExe.parentFile, "wintun.dll")
+    if (!wintunDll.isFile) {
+        System.err.println("SMOKE_TEST_FAIL: wintun.dll not found next to ${daemonExe.absolutePath}")
+        return false
+    }
+
+    val smokeProc = ProcessBuilder(daemonExe.absolutePath, "--smoke-test")
+        .redirectErrorStream(true)
+        .start()
+    val smokeOut = smokeProc.inputStream.bufferedReader().readText()
+    val smokeRc = smokeProc.waitFor()
+    if (smokeRc != 0 || !smokeOut.contains("wintun_loaded")) {
+        System.err.println("SMOKE_TEST_FAIL: daemon --smoke-test failed (rc=$smokeRc): $smokeOut")
+        return false
+    }
+
+    val pipeName = "\\\\.\\pipe\\qobear-smoke-${ProcessHandle.current().pid()}"
+    val ipcProc = ProcessBuilder(daemonExe.absolutePath, "--console", "--endpoint", pipeName)
+        .redirectErrorStream(true)
+        .start()
+    try {
+        val client = DaemonIpcClient(pipeName)
+        var connected = false
+        for (attempt in 1..20) {
+            val ok = runCatching {
+                client.status()
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                connected = true
+                break
+            }
+            Thread.sleep(100)
+        }
+        if (!connected) {
+            System.err.println("SMOKE_TEST_FAIL: Named Pipe IPC round-trip failed on $pipeName")
+            return false
+        }
+    } finally {
+        ipcProc.destroyForcibly()
+        runCatching { ipcProc.waitFor() }
+    }
+    return true
+}
+
+fun main(args: Array<String>) {
+    val isSmokeTest = args.contains("--smoke-test")
+    val smokeDirArg = args.indexOf("--smoke-dir").let { idx ->
+        if (idx >= 0 && idx + 1 < args.size) args[idx + 1] else null
+    }
+
+    var smokeTempDir: File? = null
+    if (isSmokeTest) {
+        thread(isDaemon = true, name = "smoke-watchdog") {
+            Thread.sleep(20_000)
+            System.err.println("SMOKE_TEST_FAIL: timeout after 20s")
+            exitProcess(1)
+        }
+        smokeTempDir = if (smokeDirArg != null) {
+            File(smokeDirArg).apply { mkdirs() }
+        } else {
+            Files.createTempDirectory("qobear-smoke-").toFile()
+        }
+        if (!runDaemonSmokeAndIpcCheck()) {
+            smokeTempDir.deleteRecursively()
+            exitProcess(1)
+        }
+    }
+
+    val defaultDataDir = smokeTempDir ?: PlatformContext.defaultDataDir()
     val instanceGuard = SingleInstanceGuard(defaultDataDir)
     if (!instanceGuard.isAcquired) {
+        if (isSmokeTest) {
+            System.err.println("SMOKE_TEST_FAIL: could not acquire SingleInstanceGuard")
+            smokeTempDir?.deleteRecursively()
+            exitProcess(1)
+        }
         return
     }
 
@@ -139,6 +237,27 @@ fun main() {
             tunnelEngine.close()
             instanceGuard.release()
             exitApplication()
+        }
+
+        if (isSmokeTest) {
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                withFrameNanos { }
+                val codes = catalog.profiles.map { it.countryCode.uppercase() }.toSet()
+                val excluded = setOf("SG", "MX", "JP")
+                if (catalog.profiles.isEmpty() || codes.any { it in excluded }) {
+                    System.err.println("SMOKE_TEST_FAIL: invalid profile catalog (count=${catalog.profiles.size})")
+                    instanceGuard.release()
+                    smokeTempDir?.deleteRecursively()
+                    exitProcess(1)
+                }
+                tunnelEngine.close()
+                instanceGuard.release()
+                smokeTempDir?.deleteRecursively()
+                println("SMOKE_TEST_PASS")
+                exitApplication()
+                exitProcess(0)
+            }
         }
 
         val statusLabel = when (connection.phase) {

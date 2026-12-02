@@ -1,0 +1,137 @@
+name: Release (Windows Universal)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  secret-and-hygiene-audit:
+    name: Secret & Hygiene Audit
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run secret & hygiene audit
+        shell: pwsh
+        run: ./scripts/audit-secrets.ps1
+
+  package-and-smoke-win-x64:
+    name: Package & Smoke Test (win-x64)
+    needs: [secret-and-hygiene-audit]
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: meta
+        shell: pwsh
+        run: |
+          $raw = "${{ inputs.version }}"
+          if ([string]::IsNullOrWhiteSpace($raw)) {
+            $raw = "${{ github.ref_name }}"
+          }
+          $ver = $raw.TrimStart('v')
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch OpenVPN 3 native dependencies
+        run: python scripts/fetch_openvpn_deps.py
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Build C++ daemon & run ctest
+        shell: pwsh
+        run: |
+          cmake -S daemon -B daemon/build -G "Visual Studio 17 2022" -A x64
+          cmake --build daemon/build --config Release
+          ctest --test-dir daemon/build -C Release --output-on-failure
+
+      - name: Build Windows installer, portable zip, and SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          ./packaging/windows/build-installer.ps1 -Version "${{ steps.meta.outputs.version }}"
+
+      - name: Smoke test extracted portable zip
+        shell: pwsh
+        env:
+          SKIKO_RENDER_API: SOFTWARE
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $zip = "packaging/windows/dist/QobearVPN-$ver-win-x64-portable.zip"
+          $dest = Join-Path $env:TEMP "qobear-portable-verify"
+          if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          & (Join-Path $dest "qobear-daemon.exe") --smoke-test
+          if ($LASTEXITCODE -ne 0) { throw "daemon --smoke-test failed" }
+          & (Join-Path $dest "QobearVPN.exe") --smoke-test
+          if ($LASTEXITCODE -ne 0) { throw "QobearVPN.exe --smoke-test failed" }
+
+      - name: Smoke test silent .exe installer & uninstaller
+        shell: pwsh
+        env:
+          SKIKO_RENDER_API: SOFTWARE
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $exe = (Resolve-Path "packaging/windows/dist/QobearVPN-Setup-$ver-win-x64.exe").Path
+          $installDir = "C:\Temp\QobearInstallVerify"
+          Start-Process -Wait -FilePath $exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/ALLUSERS","/DIR=$installDir"
+          & (Join-Path $installDir "QobearVPN.exe") --smoke-test
+          if ($LASTEXITCODE -ne 0) { throw "Installed QobearVPN.exe --smoke-test failed" }
+          Start-Process -Wait -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"
+
+      - name: Upload verified release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-x64-release
+          path: |
+            packaging/windows/dist/QobearVPN-Setup-*-win-x64.exe
+            packaging/windows/dist/QobearVPN-*-win-x64-portable.zip
+            packaging/windows/dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [secret-and-hygiene-audit, package-and-smoke-win-x64]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download verified artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: win-x64-release
+          path: release-assets
+
+      - name: Verify SHA256SUMS.txt
+        working-directory: release-assets
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.package-and-smoke-win-x64.outputs.version }}
+          name: QobearVPN v${{ needs.package-and-smoke-win-x64.outputs.version }}
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/QobearVPN-Setup-*-win-x64.exe
+            release-assets/QobearVPN-*-win-x64-portable.zip
+            release-assets/SHA256SUMS.txt
