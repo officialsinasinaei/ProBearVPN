@@ -5,6 +5,7 @@ import com.qorvhex.qobearvpn.core.ProfileRuntime
 import com.qorvhex.qobearvpn.core.TunnelEngine
 import com.qorvhex.qobearvpn.model.Account
 import com.qorvhex.qobearvpn.model.AuthState
+import com.qorvhex.qobearvpn.model.CountryGeoMapper
 import com.qorvhex.qobearvpn.model.ProbeResult
 import com.qorvhex.qobearvpn.model.Profile
 import com.qorvhex.qobearvpn.model.ProfileImportException
@@ -145,7 +146,9 @@ class QobearRepository private constructor(
                 ConnectionLogStore.append("Profiles", "Failed loading Proton $fileName: ${err.message}", isError = true)
             }.getOrNull()
         }
-        return tbProfiles + protonProfiles
+        return (tbProfiles + protonProfiles).filter {
+            CountryGeoMapper.resolve(it).isoCode !in EXCLUDED_COUNTRY_ISOS
+        }
     }
 
     private fun save(next: QobearCatalog) = withPlatformLock(lock) {
@@ -541,6 +544,7 @@ class QobearRepository private constructor(
         private const val VAULT_COMPANIONS = "companions"
         private const val VAULT_PROTON_CREDS = "proton_openvpn_creds"
         private const val PROFILE_CRED_PREFIX = "pcred_"
+        private val EXCLUDED_COUNTRY_ISOS = setOf("SG", "MX", "JP")
 
         private val instanceLock = PlatformLock()
 

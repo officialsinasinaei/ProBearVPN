@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,8 +28,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
@@ -45,7 +44,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -80,15 +78,6 @@ private data class ServerRowUi(
     val searchKey: String,
 )
 
-@Immutable
-private data class ProtonCountryGroupUi(
-    val key: String,
-    val flag: String,
-    val displayName: String,
-    val rows: List<ServerRowUi>,
-    val bestPingMs: Long?,
-)
-
 @Composable
 fun ServersScreen(
     catalog: QobearCatalog,
@@ -108,7 +97,6 @@ fun ServersScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(ServerFilter.ALL) }
     var sortByPing by rememberSaveable { mutableStateOf(true) }
-    val expandedCountries = remember { mutableStateMapOf<String, Boolean>() }
 
     val isBatchProbing = probingIds.isNotEmpty() && probeTotal > 0
 
@@ -156,46 +144,15 @@ fun ServersScreen(
                 compareByDescending<ServerRowUi> { it.profile.favorite }
                     .thenBy { it.profile.probe?.millis ?: Long.MAX_VALUE }
                     .thenBy { it.displayName }
+                    .thenBy { it.profile.name }
             )
         } else {
             list.sortedWith(
                 compareByDescending<ServerRowUi> { it.profile.favorite }
                     .thenBy { it.displayName }
+                    .thenBy { it.profile.name }
             )
         }
-    }
-
-    val nonProtonRows = remember(filtered) {
-        filtered.filter { it.profile.provider != ProfileProvider.PROTON }
-    }
-    val protonGroups = remember(filtered, sortByPing) {
-        filtered
-            .filter { it.profile.provider == ProfileProvider.PROTON }
-            .groupBy { it.isoCode ?: it.displayName }
-            .map { (key, groupRows) ->
-                val bestMs = groupRows.mapNotNull { it.profile.probe?.millis }.minOrNull()
-                ProtonCountryGroupUi(
-                    key = key,
-                    flag = groupRows.first().flag,
-                    displayName = groupRows.first().displayName,
-                    rows = groupRows,
-                    bestPingMs = bestMs,
-                )
-            }
-            .let { groups ->
-                if (sortByPing) {
-                    groups.sortedWith(
-                        compareByDescending<ProtonCountryGroupUi> { g -> g.rows.any { it.profile.favorite } }
-                            .thenBy { it.bestPingMs ?: Long.MAX_VALUE }
-                            .thenBy { it.displayName }
-                    )
-                } else {
-                    groups.sortedWith(
-                        compareByDescending<ProtonCountryGroupUi> { g -> g.rows.any { it.profile.favorite } }
-                            .thenBy { it.displayName }
-                    )
-                }
-            }
     }
 
     Column(
@@ -377,6 +334,15 @@ fun ServersScreen(
                 selected = filter == ServerFilter.CUSTOM,
                 onClick = { filter = ServerFilter.CUSTOM },
             )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Start,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             FilterChipCapsule(
                 label = strings.sortPing,
                 selected = sortByPing,
@@ -439,133 +405,35 @@ fun ServersScreen(
                 }
             }
 
-            items(nonProtonRows, key = { it.profile.id }) { row ->
-                ServerRowCard(
-                    row = row,
-                    isSelected = row.profile.id == catalog.selectedProfileId,
-                    isConnectedHere = connection.active && connection.profileId == row.profile.id,
-                    isProbing = row.profile.id in probingIds,
-                    strings = strings,
-                    onSelectAndConnect = onSelectAndConnect,
-                    onPingSingle = onPingSingle,
-                    onToggleFavorite = onToggleFavorite,
-                    onDeleteCustom = onDeleteCustom,
-                )
-            }
-
-            protonGroups.forEach { group ->
-                val expanded = expandedCountries[group.key] == true || query.isNotBlank()
-                item(key = "proton_group_${group.key}") {
-                    val bestNode = group.rows.minByOrNull { it.profile.probe?.millis ?: Long.MAX_VALUE }
-                        ?: group.rows.first()
-                    val isGroupSelected = group.rows.any { it.profile.id == catalog.selectedProfileId }
-                    val isGroupConnected = connection.active && group.rows.any { it.profile.id == connection.profileId }
-                    val isGroupProbing = group.rows.any { it.profile.id in probingIds }
-                    val borderColor = when {
-                        isGroupConnected -> palette.statusConnected
-                        isGroupSelected -> palette.nothingRed
-                        else -> palette.borderHairline
-                    }
-
+            if (filtered.isEmpty()) {
+                item(key = "__empty_state__") {
                     Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable { onSelectAndConnect(bestNode.profile) },
+                        modifier = Modifier.fillMaxWidth(),
                         color = palette.surfaceCard,
                         shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(if (isGroupSelected || isGroupConnected) 1.5.dp else 1.dp, borderColor),
+                        border = BorderStroke(1.dp, palette.borderHairline),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(text = group.flag, fontSize = 26.sp)
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = group.displayName,
-                                        color = palette.textPrimary,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    Surface(
-                                        color = palette.statusConnected.copy(alpha = 0.14f),
-                                        shape = RoundedCornerShape(999.dp),
-                                    ) {
-                                        Text(
-                                            text = "\u2066${strings.providerBadgeProton} · ${group.rows.size}\u2069",
-                                            color = palette.statusConnected,
-                                            fontFamily = SpaceMonoFamily,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(2.dp))
-                                val groupStatus = when {
-                                    isGroupProbing -> strings.probingNow
-                                    group.bestPingMs != null -> "\u2066${group.bestPingMs} ms\u2069"
-                                    else -> strings.notTested
-                                }
-                                val groupStatusColor = when {
-                                    isGroupProbing -> palette.statusWarning
-                                    group.bestPingMs != null -> pingColor(
-                                        group.bestPingMs,
-                                        palette.statusConnected,
-                                        palette.statusWarning,
-                                        palette.nothingRed,
-                                    )
-                                    else -> palette.textSecondary
-                                }
-                                Text(
-                                    text = groupStatus,
-                                    style = TextStyle(
-                                        fontFamily = if (group.bestPingMs != null) SpaceMonoFamily else VazirmatnFamily,
-                                        fontSize = 11.sp,
-                                        color = groupStatusColor,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                )
-                            }
-                            IconButton(
-                                onClick = { expandedCountries[group.key] = !(expandedCountries[group.key] == true) },
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = null,
-                                    tint = palette.textSecondary,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (expanded) {
-                    items(group.rows, key = { it.profile.id }) { row ->
-                        ServerRowCard(
-                            row = row,
-                            isSelected = row.profile.id == catalog.selectedProfileId,
-                            isConnectedHere = connection.active && connection.profileId == row.profile.id,
-                            isProbing = row.profile.id in probingIds,
-                            strings = strings,
-                            onSelectAndConnect = onSelectAndConnect,
-                            onPingSingle = onPingSingle,
-                            onToggleFavorite = onToggleFavorite,
-                            onDeleteCustom = onDeleteCustom,
-                            modifier = Modifier.padding(start = 14.dp),
+                        Text(
+                            text = if (strings.fa) "سروری یافت نشد" else "No servers found",
+                            color = palette.textSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
                         )
                     }
+                }
+            } else {
+                items(filtered, key = { it.profile.id }) { row ->
+                    ServerRowCard(
+                        row = row,
+                        isSelected = row.profile.id == catalog.selectedProfileId,
+                        isConnectedHere = connection.active && connection.profileId == row.profile.id,
+                        isProbing = row.profile.id in probingIds,
+                        strings = strings,
+                        onSelectAndConnect = onSelectAndConnect,
+                        onPingSingle = onPingSingle,
+                        onToggleFavorite = onToggleFavorite,
+                        onDeleteCustom = onDeleteCustom,
+                    )
                 }
             }
         }
@@ -615,11 +483,7 @@ private fun ServerRowCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = if (profile.provider == ProfileProvider.PROTON) {
-                            profile.name
-                        } else {
-                            row.displayName
-                        },
+                        text = row.displayName,
                         color = palette.textPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
@@ -672,8 +536,16 @@ private fun ServerRowCard(
                     probe != null -> palette.nothingRed
                     else -> palette.textSecondary
                 }
+                val secondaryText = if (profile.provider == ProfileProvider.PROTON) {
+                    val nodeLabel = profile.name.replace(Regex("(?i)\\.protonvpn\\.(tcp|udp)$"), "")
+                    "\u2066$nodeLabel\u2069 · $statusText"
+                } else {
+                    statusText
+                }
                 Text(
-                    text = statusText,
+                    text = secondaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     style = TextStyle(
                         fontFamily = if (probe?.millis != null) SpaceMonoFamily else VazirmatnFamily,
                         fontSize = 11.sp,
@@ -743,18 +615,21 @@ private fun FilterChipCapsule(
     val palette = LocalNothingPalette.current
     Surface(
         modifier = Modifier
+            .defaultMinSize(minHeight = 36.dp)
             .clip(RoundedCornerShape(999.dp))
             .clickable(onClick = onClick),
         color = if (selected) palette.nothingRed else palette.surfaceCard,
         shape = RoundedCornerShape(999.dp),
         border = BorderStroke(1.dp, if (selected) palette.nothingRed else palette.borderHairline),
     ) {
-        Text(
-            text = label,
-            color = if (selected) palette.onAccent else palette.textPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                color = if (selected) palette.onAccent else palette.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
     }
 }
