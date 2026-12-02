@@ -85,25 +85,10 @@ jobs:
           cmake --build daemon/build -j$(nproc)
           ctest --test-dir daemon/build --output-on-failure
 
-      - name: Build Windows installer, portable zip, and SHA256SUMS.txt
+      - name: Build Windows installer and SHA256SUMS.txt
         shell: pwsh
         run: |
           ./packaging/windows/build-installer.ps1 -Version "${{ steps.meta.outputs.version }}"
-
-      - name: Smoke test extracted portable zip
-        shell: pwsh
-        env:
-          SKIKO_RENDER_API: SOFTWARE
-        run: |
-          $ver = "${{ steps.meta.outputs.version }}"
-          $zip = "packaging/windows/dist/QobearVPN-$ver-win-x64-portable.zip"
-          $dest = Join-Path $env:TEMP "qobear-portable-verify"
-          if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
-          Expand-Archive -Path $zip -DestinationPath $dest -Force
-          & (Join-Path $dest "qobear-daemon.exe") --smoke-test
-          if ($LASTEXITCODE -ne 0) { throw "daemon --smoke-test failed" }
-          $p = Start-Process -Wait -PassThru -NoNewWindow -FilePath (Join-Path $dest "QobearVPN.exe") -ArgumentList "--smoke-test"
-          if ($p.ExitCode -ne 0) { throw "QobearVPN.exe --smoke-test failed (exit $($p.ExitCode))" }
 
       - name: Smoke test silent .exe installer & uninstaller
         shell: pwsh
@@ -124,7 +109,6 @@ jobs:
           name: win-x64-release
           path: |
             packaging/windows/dist/QobearVPN-Setup-*-win-x64.exe
-            packaging/windows/dist/QobearVPN-*-win-x64-portable.zip
             packaging/windows/dist/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -153,5 +137,4 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             release-assets/QobearVPN-Setup-*-win-x64.exe
-            release-assets/QobearVPN-*-win-x64-portable.zip
             release-assets/SHA256SUMS.txt

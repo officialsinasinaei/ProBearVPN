@@ -68,28 +68,10 @@ jobs:
           cmake --build daemon/build -j$(nproc)
           ctest --test-dir daemon/build --output-on-failure
 
-      - name: Build Windows installer & portable zip
+      - name: Build Windows installer
         shell: pwsh
         run: |
           ./packaging/windows/build-installer.ps1 -Version "1.0.0-ci.${{ github.run_number }}"
-
-      - name: Smoke test extracted portable zip
-        shell: pwsh
-        env:
-          SKIKO_RENDER_API: SOFTWARE
-        run: |
-          $ver = "1.0.0-ci.${{ github.run_number }}"
-          $zip = "packaging/windows/dist/QobearVPN-$ver-win-x64-portable.zip"
-          $dest = Join-Path $env:TEMP "qobear-portable-verify"
-          if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
-          Expand-Archive -Path $zip -DestinationPath $dest -Force
-          & (Join-Path $dest "qobear-daemon.exe") --smoke-test
-          if ($LASTEXITCODE -ne 0) { throw "daemon --smoke-test failed" }
-          $p = Start-Process -Wait -PassThru -NoNewWindow -FilePath (Join-Path $dest "QobearVPN.exe") -ArgumentList "--smoke-test"
-          if ($p.ExitCode -ne 0) { throw "QobearVPN.exe --smoke-test failed (exit $($p.ExitCode))" }
-          if (Get-Process -Name "qobear-daemon" -ErrorAction SilentlyContinue) {
-            throw "Leftover qobear-daemon process detected"
-          }
 
       - name: Smoke test silent .exe installer & uninstaller
         shell: pwsh

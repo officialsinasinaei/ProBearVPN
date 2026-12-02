@@ -86,7 +86,7 @@ if (-not (Test-Path (Join-Path $AppImageDir "QobearVPN.exe"))) {
     throw "Expected app image not found at $AppImageDir"
 }
 
-Write-Host "=== [2/4] Staging daemon & creating portable zip ==="
+Write-Host "=== [2/4] Staging daemon into app-image ==="
 Copy-Item -Force $DaemonExe (Join-Path $AppImageDir "qobear-daemon.exe")
 Copy-Item -Force $WintunDll (Join-Path $AppImageDir "wintun.dll")
 $AssetsSrc = Join-Path $RepoRoot "app\src\main\assets"
@@ -95,10 +95,6 @@ if (Test-Path $AssetsSrc) {
     New-Item -ItemType Directory -Force -Path $AssetsDst | Out-Null
     Copy-Item -Force -Recurse (Join-Path $AssetsSrc "*") $AssetsDst
 }
-
-$PortableZip = Join-Path $OutputDir "QobearVPN-$Version-win-x64-portable.zip"
-if (Test-Path $PortableZip) { Remove-Item -Force $PortableZip }
-Compress-Archive -Path (Join-Path $AppImageDir "*") -DestinationPath $PortableZip -CompressionLevel Optimal
 
 Write-Host "=== [3/4] Building Inno Setup installer ==="
 & $IsccPath "/DMyAppVersion=$Version" "/O$OutputDir" (Join-Path $PSScriptRoot "qobear-vpn.iss")
@@ -113,11 +109,11 @@ if (-not (Test-Path $InstallerPath)) {
 
 Write-Host "=== [4/4] Generating SHA256SUMS.txt ==="
 $SumsPath = Join-Path $OutputDir "SHA256SUMS.txt"
-$Artifacts = @($InstallerPath, $PortableZip)
+$Artifacts = @($InstallerPath)
 $Lines = foreach ($art in $Artifacts) {
     $hash = (Get-FileHash -Path $art -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $(Split-Path $art -Leaf)"
 }
 Set-Content -Path $SumsPath -Value $Lines -Encoding ascii
 
-Write-Host "SUCCESS: Built $InstallerPath and $PortableZip with SHA256SUMS.txt"
+Write-Host "SUCCESS: Built $InstallerPath with SHA256SUMS.txt"
