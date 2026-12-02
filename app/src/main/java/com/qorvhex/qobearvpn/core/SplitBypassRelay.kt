@@ -23,12 +23,18 @@ import kotlin.concurrent.thread
  */
 class SplitBypassRelay(
     private val service: VpnService,
-    private val hosts: List<String>,
-    private val port: Int,
+    private val targets: List<Pair<String, Int>>,
     private val profile: RelayProfile,
 ) {
+    constructor(
+        service: VpnService,
+        hosts: List<String>,
+        port: Int,
+        profile: RelayProfile,
+    ) : this(service, hosts.map { it to port }, profile)
+
     init {
-        require(hosts.isNotEmpty())
+        require(targets.isNotEmpty())
     }
 
     private val indexLock = Any()
@@ -89,10 +95,12 @@ class SplitBypassRelay(
         var upstream: Socket? = null
         try {
             client.tcpNoDelay = true
-            val (host, up) = connectUpstream()
+            client.keepAlive = true
+            val (target, up) = connectUpstream()
+            val (host, targetPort) = target
             upstream = up
             val t0 = System.currentTimeMillis()
-            ConnectionLogStore.append(TAG, "Relay connected -> $host:$port")
+            ConnectionLogStore.append(TAG, "Relay connected -> $host:$targetPort")
 
             val clamped = clampWindow(up, profile.clampWindow)
             val trace = Trace()
@@ -114,7 +122,7 @@ class SplitBypassRelay(
             val downThread = thread(name = "qobear-relay-down", isDaemon = true) {
                 try {
                     pump(up.getInputStream(), client.getOutputStream(), trace)
-                    if (trace.downBytes < HANDSHAKE_BYTES) skipHost(host)
+                    if (trace.downBytes < HANDSHAKE_BYTES) skipTarget(target)
                 } catch (e: Exception) {
                     if (!closed) ConnectionLogStore.append(TAG, "Relay down error: ${e.message}")
                     runCatching { client.close() }
@@ -125,7 +133,7 @@ class SplitBypassRelay(
             }
 
             forwardSplit(client.getInputStream(), up.getOutputStream(), trace)
-            if (trace.downBytes < HANDSHAKE_BYTES) skipHost(host)
+            if (trace.downBytes < HANDSHAKE_BYTES) skipTarget(target)
             runCatching { up.shutdownOutput() }
             runCatching { downThread.join(1_000) }
         } catch (e: Exception) {
@@ -138,23 +146,25 @@ class SplitBypassRelay(
         }
     }
 
-    private fun connectUpstream(): Pair<String, Socket> {
+    private fun connectUpstream(): Pair<Pair<String, Int>, Socket> {
         var lastError: Exception? = null
         val start = synchronized(indexLock) { nextIndex }
-        for (i in hosts.indices) {
+        for (i in targets.indices) {
             if (closed) break
-            val idx = (start + i) % hosts.size
+            val idx = (start + i) % targets.size
+            val (host, targetPort) = targets[idx]
             val socket = Socket()
             if (!registerSocket(socket)) throw IOException("Relay closed")
             try {
                 socket.tcpNoDelay = true
+                socket.keepAlive = true
                 if (!service.protect(socket)) {
                     throw IOException("VpnService.protect failed for relay upstream")
                 }
-                val timeout = if (hosts.size > 1) FAILOVER_CONNECT_MS else CONNECT_MS
-                socket.connect(InetSocketAddress(InetAddress.getByName(hosts[idx]), port), timeout)
+                val timeout = if (targets.size > 1) FAILOVER_CONNECT_MS else CONNECT_MS
+                socket.connect(InetSocketAddress(InetAddress.getByName(host), targetPort), timeout)
                 synchronized(indexLock) { nextIndex = idx }
-                return hosts[idx] to socket
+                return (host to targetPort) to socket
             } catch (e: IOException) {
                 lastError = e
                 releaseSocket(socket)
@@ -163,11 +173,12 @@ class SplitBypassRelay(
         throw lastError ?: IOException("Relay upstream unavailable")
     }
 
-    private fun skipHost(host: String) {
+    private fun skipTarget(target: Pair<String, Int>) {
         synchronized(indexLock) {
-            if (hosts.size > 1 && hosts[nextIndex] == host) {
-                nextIndex = (nextIndex + 1) % hosts.size
-                ConnectionLogStore.append(TAG, "No handshake reply from $host, rotating to ${hosts[nextIndex]}")
+            if (targets.size > 1 && targets[nextIndex] == target) {
+                nextIndex = (nextIndex + 1) % targets.size
+                val next = targets[nextIndex]
+                ConnectionLogStore.append(TAG, "No handshake reply from ${target.first}:${target.second}, rotating to ${next.first}:${next.second}")
             }
         }
     }
@@ -177,40 +188,12 @@ class SplitBypassRelay(
         val buf = ByteArray(16 * 1024)
         var budget = profile.splitBytes
         var first = true
-        var resetRemaining = -1
-        var firstLenByte: Int? = null
 
         while (true) {
             val n = input.read(buf)
             if (n < 0) return
             trace.upBytes += n
             var offset = 0
-
-            if (resetRemaining != 0) {
-                if (resetRemaining < 0) {
-                    if (firstLenByte == null) {
-                        if (n == 1) {
-                            firstLenByte = buf[0].toInt() and 0xFF
-                            output.write(buf, 0, 1)
-                            output.flush()
-                            continue
-                        }
-                        val len = ((buf[0].toInt() and 0xFF) shl 8) or (buf[1].toInt() and 0xFF)
-                        resetRemaining = 2 + len
-                    } else {
-                        val len = (firstLenByte shl 8) or (buf[0].toInt() and 0xFF)
-                        firstLenByte = null
-                        // Already sent 1st byte of header; remaining of reset is 1 + len
-                        resetRemaining = 1 + len
-                    }
-                }
-                val whole = minOf(resetRemaining, n)
-                output.write(buf, 0, whole)
-                output.flush()
-                resetRemaining -= whole
-                offset = whole
-                if (offset >= n) continue
-            }
 
             if (budget <= 0) {
                 output.write(buf, offset, n - offset)

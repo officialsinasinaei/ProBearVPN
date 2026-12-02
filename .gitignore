@@ -1,7 +1,9 @@
 # Gradle & IDE
 .gradle/
+.kotlin/
 build/
 **/build/
+packaging/windows/dist/
 local.properties
 *.iml
 .idea/

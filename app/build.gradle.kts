@@ -34,20 +34,24 @@ android {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
 
-        externalNativeBuild {
-            cmake {
-                arguments += listOf(
-                    "-DANDROID_STL=c++_static",
-                    "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
-                )
+        if (!project.hasProperty("skipNativeBuild")) {
+            externalNativeBuild {
+                cmake {
+                    arguments += listOf(
+                        "-DANDROID_STL=c++_static",
+                        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+                    )
+                }
             }
         }
     }
 
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
+    if (!project.hasProperty("skipNativeBuild")) {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
         }
     }
 
@@ -135,6 +139,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":shared"))
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)
     androidTestImplementation(composeBom)

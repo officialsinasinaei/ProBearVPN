@@ -23,6 +23,7 @@ import com.qorvhex.qobearvpn.MainActivity
 import com.qorvhex.qobearvpn.R
 import com.qorvhex.qobearvpn.core.CidrPrefix
 import com.qorvhex.qobearvpn.core.GeoBypassRouter
+import com.qorvhex.qobearvpn.core.toInetAddress
 import com.qorvhex.qobearvpn.core.OpenVpnExitProbe
 import com.qorvhex.qobearvpn.core.OpenVpnLatency
 import com.qorvhex.qobearvpn.core.OpenVpnNative
@@ -43,6 +44,7 @@ import com.qorvhex.qobearvpn.model.RelayProfile
 import com.qorvhex.qobearvpn.model.ServerPolicy
 import com.qorvhex.qobearvpn.model.SplitTunnelMode
 import com.qorvhex.qobearvpn.model.TrafficSample
+import com.qorvhex.qobearvpn.platform.PlatformContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +67,8 @@ class QobearVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val commands = Channel<Command>(Channel.UNLIMITED)
     private var runningJob: Job? = null
+    private var reconnectJob: Job? = null
+    private val consecutiveReconnectFailures = AtomicInteger(0)
 
     @Volatile
     private var activeSession: Session? = null
@@ -78,9 +82,9 @@ class QobearVpnService : VpnService() {
     @Volatile
     private var pendingStarts = 0
 
-    private val repo by lazy { QobearRepository.get(this) }
-    private val settingsStore by lazy { SettingsStore.get(this) }
-    private val splitStore by lazy { SplitTunnelStore.get(this) }
+    private val repo by lazy { QobearRepository.get(PlatformContext(this)) }
+    private val settingsStore by lazy { SettingsStore.get(PlatformContext(this)) }
+    private val splitStore by lazy { SplitTunnelStore.get(PlatformContext(this)) }
     private val connectivityManager by lazy { getSystemService(ConnectivityManager::class.java) }
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -174,11 +178,75 @@ class QobearVpnService : VpnService() {
     }
 
     private fun handleSessionFinished(finished: Session, forceErrorIfNoFallback: String?) {
+        val settings = settingsStore.settings.value
+        val terminal = finished.terminalError ?: forceErrorIfNoFallback
+        val isFatal = terminal in FATAL_ERRORS
+
+        if (!shuttingDown &&
+            !finished.userStopped &&
+            settings.autoReconnect &&
+            terminal != null &&
+            !isFatal
+        ) {
+            val attempt = consecutiveReconnectFailures.incrementAndGet()
+            if (attempt <= MAX_AUTO_RECONNECT_ATTEMPTS) {
+                var targetProfileId = finished.profileId
+                var targetAccountId = finished.accountId
+                if (attempt >= 3) {
+                    val catalog = repo.data.value
+                    val candidatePool = if (catalog.activeAccountId != null) {
+                        catalog.profiles.filter { it.id != finished.profileId }
+                    } else {
+                        catalog.profiles.filter { it.id != finished.profileId && !ProfileRuntime.isTunnelBear(it) }
+                    }
+                    val fallback = ServerPolicy.fastest(candidatePool, System.currentTimeMillis(), allowStale = true)
+                    val fallbackAccount = fallback?.let { resolveSafeAccountId(it, catalog.activeAccountId) }
+                    if (fallback != null && fallbackAccount != null) {
+                        targetProfileId = fallback.id
+                        targetAccountId = fallbackAccount
+                        runCatching { repo.selectProfile(fallback.id) }
+                    }
+                }
+                val backoffMs = (1_500L shl (attempt - 1)).coerceAtMost(15_000L)
+                ConnectionLogStore.append(
+                    TAG,
+                    "Transient drop ($terminal); auto-reconnecting in ${backoffMs}ms (attempt $attempt/$MAX_AUTO_RECONNECT_ATTEMPTS)",
+                )
+                OpenVpnRuntime.mutable.update { current ->
+                    current.copy(
+                        phase = ConnectionPhase.RECONNECTING,
+                        profileId = targetProfileId,
+                        accountId = targetAccountId,
+                        bypassRegion = settings.bypassRegion,
+                        rxSpeedBps = 0L,
+                        txSpeedBps = 0L,
+                        error = null,
+                        detail = "RECONNECTING",
+                    )
+                }
+                refreshQuickTile()
+                updateNotification(OpenVpnRuntime.connection.value)
+                reconnectJob?.cancel()
+                reconnectJob = scope.launch {
+                    delay(backoffMs)
+                    if (!shuttingDown && activeSession == null) {
+                        pendingStarts++
+                        commands.trySend(
+                            Command(
+                                profileId = targetProfileId,
+                                accountId = targetAccountId,
+                                startId = latestStartId,
+                            )
+                        )
+                    }
+                }
+                return
+            }
+        }
+
         if (finished.accountId == OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL) {
             OpenVpnRuntime.clearTransientProfileCredentials(finished.profileId)
         }
-        val settings = settingsStore.settings.value
-        val terminal = finished.terminalError ?: forceErrorIfNoFallback
 
         if (forceErrorIfNoFallback != null || terminal != null) {
             val shouldReportError = !finished.userStopped || finished.timedOut
@@ -206,12 +274,16 @@ class QobearVpnService : VpnService() {
 
         when {
             action == ACTION_DISCONNECT -> {
+                reconnectJob?.cancel()
+                consecutiveReconnectFailures.set(0)
                 startForegroundCompat(buildTransitionNotification(isSwitching = false, isDisconnecting = true))
                 activeSession?.userStop()
                 pendingStarts++
                 commands.trySend(Command(startId = startId))
             }
             action == ACTION_SWITCH_BEST -> {
+                reconnectJob?.cancel()
+                consecutiveReconnectFailures.set(0)
                 startForegroundCompat(buildTransitionNotification(isSwitching = true, isDisconnecting = false))
                 val catalog = repo.data.value
                 val candidatePool = if (catalog.activeAccountId != null) {
@@ -256,6 +328,8 @@ class QobearVpnService : VpnService() {
                 }
             }
             action == ACTION_CONNECT -> {
+                reconnectJob?.cancel()
+                consecutiveReconnectFailures.set(0)
                 startForegroundCompat(buildTransitionNotification(isSwitching = false, isDisconnecting = false))
                 val p = intent.getStringExtra(EXTRA_PROFILE)
                 val a = intent.getStringExtra(EXTRA_ACCOUNT)
@@ -314,7 +388,7 @@ class QobearVpnService : VpnService() {
     }
 
     private fun resolveSafeAccountId(profile: Profile, activeAccountId: String?): String? =
-        OpenVpnRuntime.resolveAccountId(profile, activeAccountId)
+        OpenVpnRuntime.resolveAccountId(profile, activeAccountId, repo.data.value.hasProtonCredentials)
 
     override fun onRevoke() {
         activeSession?.userStop()
@@ -494,10 +568,12 @@ class QobearVpnService : VpnService() {
 
                 // Enforce strict credential isolation regardless of caller intent extras
                 val isTb = ProfileRuntime.isTunnelBear(profile)
-                val useSelf = profile.selfContained && !isTb
-                val useCustom = !isTb && !useSelf && accountId == OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL
-                if (!isTb && !useSelf && !useCustom) {
-                    terminalError = "ACCOUNT_REQUIRED"
+                val isProton = ProfileRuntime.isProton(profile)
+                val useSelf = profile.selfContained && !isTb && !isProton
+                val useProton = isProton && accountId == OpenVpnRuntime.PROTON_CREDENTIAL
+                val useCustom = !isTb && !isProton && !useSelf && accountId == OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL
+                if (!isTb && !useSelf && !useCustom && !useProton) {
+                    terminalError = if (isProton) "PROTON_ACCOUNT_REQUIRED" else "ACCOUNT_REQUIRED"
                     return
                 }
                 val customCreds = if (useCustom) {
@@ -512,8 +588,18 @@ class QobearVpnService : VpnService() {
                     terminalError = "CUSTOM_AUTH_FAILED"
                     return
                 }
-                val account = if (useSelf || useCustom) null else catalog.accounts.firstOrNull { it.id == accountId }
-                if (!useSelf && !useCustom && account == null) {
+                val protonCreds = if (useProton) {
+                    OpenVpnRuntime.transientProfileCredentials(OpenVpnRuntime.PROTON_CREDENTIAL)
+                        ?: repo.protonCredentials()
+                } else {
+                    null
+                }
+                if (useProton && protonCreds == null) {
+                    terminalError = "PROTON_ACCOUNT_REQUIRED"
+                    return
+                }
+                val account = if (useSelf || useCustom || useProton) null else catalog.accounts.firstOrNull { it.id == accountId }
+                if (!useSelf && !useCustom && !useProton && account == null) {
                     terminalError = "ACCOUNT_REQUIRED"
                     return
                 }
@@ -523,11 +609,13 @@ class QobearVpnService : VpnService() {
                 }
 
                 val own = profile.ownCredentials
-                val (username, password) = when {
+                val (rawUsername, password) = when {
                     useSelf -> own?.first.orEmpty() to own?.second.orEmpty()
                     useCustom -> customCreds!!
+                    useProton -> protonCreds!!
                     else -> account!!.username to repo.password(accountId)
                 }
+                val username = ProfileRuntime.effectiveUsername(profile, rawUsername)
 
                 val dnsServers = settingsStore.settings.value.effectiveDnsServers()
                 val validation = OpenVpnNative.evaluate(
@@ -540,7 +628,7 @@ class QobearVpnService : VpnService() {
                 if (stopped.get()) return
 
                 val settings = settingsStore.settings.value
-                val countryCidrs = GeoBypassRouter.loadCountryCidrs(this@QobearVpnService, bypassRegion)
+                val countryCidrs = GeoBypassRouter.loadCountryCidrs(PlatformContext(this@QobearVpnService), bypassRegion)
                 activeExclusions = GeoBypassRouter.buildApi33Exclusions(
                     countryCidrs = countryCidrs,
                     lanBypass = settings.lanBypass,
@@ -559,11 +647,25 @@ class QobearVpnService : VpnService() {
                 if (stopped.get()) return
 
                 val effectiveConfig = if (relayProfile != null && supportsTcpRelay) {
+                    val relayTargets = if (ProfileRuntime.isTunnelBear(profile)) {
+                        resolvedIps.map { it to ProfileRuntime.TUNNELBEAR_TCP_PORT }
+                    } else {
+                        ProfileRuntime.orderedRemotesForRelay(profile)
+                            .filter { it.protocol.startsWith("tcp", ignoreCase = true) }
+                            .flatMap { r ->
+                                val ips = runCatching {
+                                    InetAddress.getAllByName(r.host)
+                                        .filterIsInstance<Inet4Address>()
+                                        .mapNotNull { it.hostAddress }
+                                }.getOrDefault(emptyList()).ifEmpty { listOf(r.host) }
+                                ips.map { ip -> ip to r.port }
+                            }
+                            .distinct()
+                            .ifEmpty { resolvedIps.map { it to profile.remotes.first().port } }
+                    }
                     val splitRelay = SplitBypassRelay(
                         service = this@QobearVpnService,
-                        hosts = resolvedIps,
-                        port = if (ProfileRuntime.isTunnelBear(profile)) ProfileRuntime.TUNNELBEAR_TCP_PORT
-                        else profile.remotes.first().port,
+                        targets = relayTargets,
                         profile = relayProfile,
                     )
                     relay = splitRelay
@@ -592,11 +694,19 @@ class QobearVpnService : VpnService() {
 
                 ConnectionLogStore.append(TAG, "Starting OpenVPN 3 session (${bypassRegion.id})")
                 val err = OpenVpnNative.run(handle, effectiveConfig, username, password, this)
-                if (err == "CREDENTIALS_REJECTED" && accountId == OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL) {
-                    terminalError = "CUSTOM_AUTH_FAILED"
-                    OpenVpnRuntime.clearTransientProfileCredentials(profileId)
-                    runCatching { repo.clearProfileCredentials(profileId) }.onFailure {
-                        ConnectionLogStore.append(TAG, "Failed clearing rejected custom creds: ${it.message}", isError = true)
+                if (err == "CREDENTIALS_REJECTED") {
+                    when (accountId) {
+                        OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL -> {
+                            terminalError = "CUSTOM_AUTH_FAILED"
+                            OpenVpnRuntime.clearTransientProfileCredentials(profileId)
+                            runCatching { repo.clearProfileCredentials(profileId) }.onFailure {
+                                ConnectionLogStore.append(TAG, "Failed clearing rejected custom creds: ${it.message}", isError = true)
+                            }
+                        }
+                        OpenVpnRuntime.PROTON_CREDENTIAL -> {
+                            terminalError = "PROTON_AUTH_FAILED"
+                            OpenVpnRuntime.clearTransientProfileCredentials(OpenVpnRuntime.PROTON_CREDENTIAL)
+                        }
                     }
                 }
                 if (terminalError == null && err.isNotEmpty()) terminalError = err
@@ -719,7 +829,7 @@ class QobearVpnService : VpnService() {
             }
 
             val settings = settingsStore.settings.value
-            val countryCidrs = GeoBypassRouter.loadCountryCidrs(this@QobearVpnService, bypassRegion)
+            val countryCidrs = GeoBypassRouter.loadCountryCidrs(PlatformContext(this@QobearVpnService), bypassRegion)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 b.addRoute("0.0.0.0", 0)
@@ -830,6 +940,10 @@ class QobearVpnService : VpnService() {
                     OpenVpnRuntime.SELF_CREDENTIAL -> {
                         terminalError = "CUSTOM_AUTH_FAILED"
                     }
+                    OpenVpnRuntime.PROTON_CREDENTIAL -> {
+                        terminalError = "PROTON_AUTH_FAILED"
+                        OpenVpnRuntime.clearTransientProfileCredentials(OpenVpnRuntime.PROTON_CREDENTIAL)
+                    }
                     else -> {
                         terminalError = "AUTH_FAILED"
                         runCatching {
@@ -903,7 +1017,7 @@ class QobearVpnService : VpnService() {
 
             repeat(3) { attempt ->
                 if (stopped.get() || activeSession !== this || verifyGeneration.get() != generation) return
-                val exit = runCatching { OpenVpnExitProbe.probe(this@QobearVpnService, 6_000) }.getOrNull()
+                val exit = runCatching { OpenVpnExitProbe.probe(PlatformContext(this@QobearVpnService), 6_000) }.getOrNull()
                 if (exit != null) {
                     if (stopped.get() || activeSession !== this || verifyGeneration.get() != generation) return
                     OpenVpnRuntime.mutable.update { old ->
@@ -916,6 +1030,7 @@ class QobearVpnService : VpnService() {
                         )
                     }
                     ConnectionLogStore.append(TAG, "Tunnel verified: exit ${exit.first} (${exit.second ?: "--"})")
+                    consecutiveReconnectFailures.set(0)
                     refreshQuickTile()
                     updateNotification(OpenVpnRuntime.connection.value)
                     return
@@ -1111,5 +1226,16 @@ class QobearVpnService : VpnService() {
         private const val NOTIFICATION_ID = 7011
         private const val STOP_GRACE_MS = 5_000L
         private const val CONNECT_DEADLINE_MS = 55_000L
+        private const val MAX_AUTO_RECONNECT_ATTEMPTS = 5
+        private val FATAL_ERRORS = setOf(
+            "AUTH_FAILED",
+            "PROTON_AUTH_FAILED",
+            "PROTON_ACCOUNT_REQUIRED",
+            "CUSTOM_AUTH_FAILED",
+            "ACCOUNT_REQUIRED",
+            "CERT_VERIFY_FAIL",
+            "TLS_VERSION_MIN",
+            "CORE_UNAVAILABLE",
+        )
     }
 }

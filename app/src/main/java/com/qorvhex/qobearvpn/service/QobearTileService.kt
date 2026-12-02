@@ -16,6 +16,7 @@ import com.qorvhex.qobearvpn.model.ConnectionPhase
 import com.qorvhex.qobearvpn.model.CountryGeoMapper
 import com.qorvhex.qobearvpn.model.OpenVpnConnection
 import com.qorvhex.qobearvpn.model.ServerPolicy
+import com.qorvhex.qobearvpn.platform.PlatformContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -62,7 +63,7 @@ class QobearTileService : TileService() {
             return
         }
 
-        val repo = QobearRepository.get(this).data.value
+        val repo = QobearRepository.get(PlatformContext(this)).data.value
         val selected = repo.profiles.firstOrNull { it.id == repo.selectedProfileId }
             ?: ServerPolicy.fastest(repo.profiles, System.currentTimeMillis(), allowStale = true)
             ?: repo.profiles.firstOrNull()
@@ -86,8 +87,8 @@ class QobearTileService : TileService() {
 
     private fun refreshTile(conn: OpenVpnConnection = OpenVpnRuntime.connection.value) {
         val tile = qsTile ?: return
-        val fa = SettingsStore.get(this).settings.value.language == AppLanguage.FA
-        val catalog = QobearRepository.get(this).data.value
+        val fa = SettingsStore.get(PlatformContext(this)).settings.value.language == AppLanguage.FA
+        val catalog = QobearRepository.get(PlatformContext(this)).data.value
         val activeProfile = (conn.profileId ?: catalog.selectedProfileId)?.let { id ->
             catalog.profiles.firstOrNull { it.id == id }
         }

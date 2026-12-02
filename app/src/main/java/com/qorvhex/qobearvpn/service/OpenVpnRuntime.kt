@@ -3,7 +3,9 @@ package com.qorvhex.qobearvpn.service
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import com.qorvhex.qobearvpn.core.AndroidTunnelBridge
 import com.qorvhex.qobearvpn.core.ProfileRuntime
+import com.qorvhex.qobearvpn.core.TunnelEngine
 import com.qorvhex.qobearvpn.data.ConnectionLogStore
 import com.qorvhex.qobearvpn.model.OpenVpnConnection
 import com.qorvhex.qobearvpn.model.Profile
@@ -25,10 +27,55 @@ object OpenVpnRuntime {
     @Volatile
     internal var datagramProtector: ((DatagramSocket) -> Boolean)? = null
 
-    const val SELF_CREDENTIAL = "@profile"
-    const val CUSTOM_PROFILE_CREDENTIAL = "@custom"
+    const val SELF_CREDENTIAL = TunnelEngine.SELF_CREDENTIAL
+    const val CUSTOM_PROFILE_CREDENTIAL = TunnelEngine.CUSTOM_PROFILE_CREDENTIAL
+    const val PROTON_CREDENTIAL = TunnelEngine.PROTON_CREDENTIAL
 
     private val transientCredentials = ConcurrentHashMap<String, Pair<String, String>>()
+
+    init {
+        AndroidTunnelBridge.socketProtector = { s -> protect(s) }
+        AndroidTunnelBridge.datagramProtector = { s -> protect(s) }
+        AndroidTunnelBridge.engineFactory = { ctx ->
+            val appCtx = ctx.applicationContext
+            object : TunnelEngine {
+                override val connection: StateFlow<OpenVpnConnection> = this@OpenVpnRuntime.connection
+                override fun resolveAccountId(
+                    profile: Profile,
+                    activeAccountId: String?,
+                    hasProtonCredentials: Boolean,
+                ): String? =
+                    this@OpenVpnRuntime.resolveAccountId(profile, activeAccountId, hasProtonCredentials)
+
+                override fun setTransientProfileCredentials(profileId: String, username: String, password: String) =
+                    this@OpenVpnRuntime.setTransientProfileCredentials(profileId, username, password)
+
+                override fun transientProfileCredentials(profileId: String): Pair<String, String>? =
+                    this@OpenVpnRuntime.transientProfileCredentials(profileId)
+
+                override fun hasTransientProfileCredentials(profileId: String): Boolean =
+                    this@OpenVpnRuntime.hasTransientProfileCredentials(profileId)
+
+                override fun clearTransientProfileCredentials(profileId: String) =
+                    this@OpenVpnRuntime.clearTransientProfileCredentials(profileId)
+
+                override fun clearAllTransientProfileCredentials() =
+                    this@OpenVpnRuntime.clearAllTransientProfileCredentials()
+
+                override fun connect(profileId: String, accountId: String): Boolean =
+                    this@OpenVpnRuntime.connect(appCtx, profileId, accountId)
+
+                override fun disconnect(): Boolean =
+                    this@OpenVpnRuntime.disconnect(appCtx)
+
+                override fun switchToFastest(): Boolean =
+                    this@OpenVpnRuntime.switchToFastest(appCtx)
+
+                override fun clearError() =
+                    this@OpenVpnRuntime.clearError()
+            }
+        }
+    }
 
     fun setTransientProfileCredentials(profileId: String, username: String, password: String) {
         transientCredentials[profileId] = username to password
@@ -48,9 +95,20 @@ object OpenVpnRuntime {
         transientCredentials.clear()
     }
 
-    fun resolveAccountId(profile: Profile, activeAccountId: String?): String? {
+    fun resolveAccountId(
+        profile: Profile,
+        activeAccountId: String?,
+        hasProtonCredentials: Boolean = false,
+    ): String? {
         val isTb = ProfileRuntime.isTunnelBear(profile)
         return when {
+            profile.provider == com.qorvhex.qobearvpn.model.ProfileProvider.PROTON -> {
+                if (hasProtonCredentials || hasTransientProfileCredentials(PROTON_CREDENTIAL)) {
+                    PROTON_CREDENTIAL
+                } else {
+                    null
+                }
+            }
             profile.selfContained && !isTb -> SELF_CREDENTIAL
             !isTb -> {
                 if (profile.hasSavedCredentials || hasTransientProfileCredentials(profile.id)) {
