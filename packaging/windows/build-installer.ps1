@@ -65,6 +65,9 @@ if (-not (Test-Path $DaemonExe)) {
     $DaemonExe = Join-Path $RepoRoot "daemon\build\Release\qobear-daemon.exe"
 }
 $WintunDll = Join-Path (Split-Path $DaemonExe -Parent) "wintun.dll"
+if (-not (Test-Path $WintunDll)) {
+    $WintunDll = Join-Path $RepoRoot "daemon\wintun\amd64\wintun.dll"
+}
 if (-not (Test-Path $DaemonExe) -or -not (Test-Path $WintunDll)) {
     throw "Missing daemon artifacts ($DaemonExe or $WintunDll). Build daemon/ first."
 }
