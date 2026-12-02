@@ -41,7 +41,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path daemon/wintun/amd64 | Out-Null
           Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile "$env:TEMP\wintun.zip"
           Expand-Archive -Path "$env:TEMP\wintun.zip" -DestinationPath "$env:TEMP\wintun" -Force
-          Copy-Item -Force "$env:TEMP\wintun\wintun\bin\amd64\wintun.dll" "daemon/wintun/amd64/wintun.dll"
+          $dll = Get-ChildItem "$env:TEMP\wintun" -Recurse -Filter "wintun.dll" | Where-Object { $_.FullName -match "amd64" } | Select-Object -First 1
+          if (-not $dll) { throw "wintun.dll (amd64) not found in archive" }
+          Copy-Item -Force $dll.FullName "daemon/wintun/amd64/wintun.dll"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
