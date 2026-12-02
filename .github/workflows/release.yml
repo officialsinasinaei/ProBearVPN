@@ -164,13 +164,18 @@ jobs:
         env:
           SKIKO_RENDER_API: SOFTWARE
         run: |
+          set -x
           DMG_PATH=$(find dist-macos -name "*.dmg" | head -n 1)
           hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint /tmp/qobear-mnt
           file /tmp/qobear-mnt/QobearVPN.app/Contents/MacOS/QobearVPN | grep -q "${{ matrix.cmake_arch }}"
           DAEMON_BIN=$(find /tmp/qobear-mnt/QobearVPN.app -name "qobear-daemon" -type f | head -n 1)
+          test -n "$DAEMON_BIN"
           file "$DAEMON_BIN" | grep -q "${{ matrix.cmake_arch }}"
           test -x "$DAEMON_BIN"
-          /tmp/qobear-mnt/QobearVPN.app/Contents/MacOS/QobearVPN --smoke-test --smoke-dir /tmp/qobear-smoke-data
+          rm -rf /tmp/QobearVPN-verify.app
+          cp -R /tmp/qobear-mnt/QobearVPN.app /tmp/QobearVPN-verify.app
+          xattr -cr /tmp/QobearVPN-verify.app || true
+          /tmp/QobearVPN-verify.app/Contents/MacOS/QobearVPN --smoke-test --smoke-dir /tmp/qobear-smoke-data
           ! pgrep -x qobear-daemon
 
       - name: Unmount .dmg
