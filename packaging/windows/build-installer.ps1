@@ -60,10 +60,8 @@ if ([string]::IsNullOrWhiteSpace($IsccPath) -or -not (Test-Path $IsccPath)) {
 $env:JAVA_HOME = $JdkHome
 $env:Path = "$(Join-Path $JdkHome 'bin');$env:Path"
 
-$DaemonExe = Join-Path $RepoRoot "daemon\build\qobear-daemon.exe"
-if (-not (Test-Path $DaemonExe)) {
-    $DaemonExe = Join-Path $RepoRoot "daemon\build\Release\qobear-daemon.exe"
-}
+$DaemonExeObj = Get-ChildItem (Join-Path $RepoRoot "daemon\build") -Recurse -Filter "qobear-daemon.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+$DaemonExe = if ($DaemonExeObj) { $DaemonExeObj.FullName } else { Join-Path $RepoRoot "daemon\build\Release\qobear-daemon.exe" }
 $WintunDll = Join-Path (Split-Path $DaemonExe -Parent) "wintun.dll"
 if (-not (Test-Path $WintunDll)) {
     $WintunDll = Join-Path $RepoRoot "daemon\wintun\amd64\wintun.dll"
