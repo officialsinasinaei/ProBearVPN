@@ -85,8 +85,8 @@ jobs:
           Expand-Archive -Path $zip -DestinationPath $dest -Force
           & (Join-Path $dest "qobear-daemon.exe") --smoke-test
           if ($LASTEXITCODE -ne 0) { throw "daemon --smoke-test failed" }
-          & (Join-Path $dest "QobearVPN.exe") --smoke-test
-          if ($LASTEXITCODE -ne 0) { throw "QobearVPN.exe --smoke-test failed" }
+          $p = Start-Process -Wait -PassThru -NoNewWindow -FilePath (Join-Path $dest "QobearVPN.exe") -ArgumentList "--smoke-test"
+          if ($p.ExitCode -ne 0) { throw "QobearVPN.exe --smoke-test failed (exit $($p.ExitCode))" }
           if (Get-Process -Name "qobear-daemon" -ErrorAction SilentlyContinue) {
             throw "Leftover qobear-daemon process detected"
           }
@@ -100,6 +100,6 @@ jobs:
           $exe = (Resolve-Path "packaging/windows/dist/QobearVPN-Setup-$ver-win-x64.exe").Path
           $installDir = "C:\Temp\QobearInstallVerify"
           Start-Process -Wait -FilePath $exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/ALLUSERS","/DIR=$installDir"
-          & (Join-Path $installDir "QobearVPN.exe") --smoke-test
-          if ($LASTEXITCODE -ne 0) { throw "Installed QobearVPN.exe --smoke-test failed" }
+          $p = Start-Process -Wait -PassThru -NoNewWindow -FilePath (Join-Path $installDir "QobearVPN.exe") -ArgumentList "--smoke-test"
+          if ($p.ExitCode -ne 0) { throw "Installed QobearVPN.exe --smoke-test failed (exit $($p.ExitCode))" }
           Start-Process -Wait -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"
