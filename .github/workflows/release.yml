@@ -1,4 +1,4 @@
-name: Release (Windows Universal)
+name: Release (Multi-OS Desktop)
 
 on:
   push:
@@ -38,9 +38,7 @@ jobs:
         shell: pwsh
         run: |
           $raw = "${{ inputs.version }}"
-          if ([string]::IsNullOrWhiteSpace($raw)) {
-            $raw = "${{ github.ref_name }}"
-          }
+          if ([string]::IsNullOrWhiteSpace($raw)) { $raw = "${{ github.ref_name }}" }
           $ver = $raw.TrimStart('v')
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
@@ -85,7 +83,7 @@ jobs:
           cmake --build daemon/build -j$(nproc)
           ctest --test-dir daemon/build --output-on-failure
 
-      - name: Build Windows installer and SHA256SUMS.txt
+      - name: Build Windows installer
         shell: pwsh
         run: |
           ./packaging/windows/build-installer.ps1 -Version "${{ steps.meta.outputs.version }}"
@@ -103,31 +101,177 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Installed QobearVPN.exe --smoke-test failed (exit $($p.ExitCode))" }
           Start-Process -Wait -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"
 
-      - name: Upload verified release artifacts
+      - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
-          name: win-x64-release
-          path: |
-            packaging/windows/dist/QobearVPN-Setup-*-win-x64.exe
-            packaging/windows/dist/SHA256SUMS.txt
+          name: release-win-x64
+          path: packaging/windows/dist/QobearVPN-Setup-*-win-x64.exe
+          if-no-files-found: error
+
+  package-and-smoke-macos:
+    name: Package & Smoke Test (macos-${{ matrix.arch }})
+    needs: [secret-and-hygiene-audit, package-and-smoke-win-x64]
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            cmake_arch: arm64
+            res_dir: macos-arm64
+          - arch: x64
+            cmake_arch: x86_64
+            res_dir: macos-x64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch OpenVPN 3 native dependencies
+        run: python3 scripts/fetch_openvpn_deps.py
+
+      - name: Set up JDK 21 (${{ matrix.arch }})
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+          architecture: ${{ matrix.arch }}
+
+      - name: Build C++ daemon & run ctest
+        run: |
+          cmake -S daemon -B daemon/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=${{ matrix.cmake_arch }}
+          cmake --build daemon/build --parallel $(sysctl -n hw.ncpu)
+          ctest --test-dir daemon/build --output-on-failure
+          ./daemon/build/qobear-daemon --smoke-test
+
+      - name: Stage app resources & build .dmg
+        run: |
+          VER="${{ needs.package-and-smoke-win-x64.outputs.version }}"
+          mkdir -p desktopApp/resources/common/assets desktopApp/resources/${{ matrix.res_dir }}
+          cp -R app/src/main/assets/* desktopApp/resources/common/assets/
+          cp daemon/build/qobear-daemon desktopApp/resources/${{ matrix.res_dir }}/qobear-daemon
+          chmod +x desktopApp/resources/${{ matrix.res_dir }}/qobear-daemon
+          chmod +x ./gradlew
+          ./gradlew :desktopApp:packageDmg -PskipNativeBuild=true "-PpackageVersion=$VER" --console=plain
+          DMG_PATH=$(find desktopApp/build/compose/binaries/main/dmg -name "*.dmg" | head -n 1)
+          mkdir -p dist-macos
+          cp "$DMG_PATH" "dist-macos/QobearVPN-$VER-macos-${{ matrix.arch }}.dmg"
+
+      - name: Mount .dmg, verify arch, and run --smoke-test
+        env:
+          SKIKO_RENDER_API: SOFTWARE
+        run: |
+          DMG_PATH=$(find dist-macos -name "*.dmg" | head -n 1)
+          hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint /tmp/qobear-mnt
+          file /tmp/qobear-mnt/QobearVPN.app/Contents/MacOS/QobearVPN | grep -q "${{ matrix.cmake_arch }}"
+          DAEMON_BIN=$(find /tmp/qobear-mnt/QobearVPN.app -name "qobear-daemon" -type f | head -n 1)
+          file "$DAEMON_BIN" | grep -q "${{ matrix.cmake_arch }}"
+          test -x "$DAEMON_BIN"
+          /tmp/qobear-mnt/QobearVPN.app/Contents/MacOS/QobearVPN --smoke-test --smoke-dir /tmp/qobear-smoke-data
+          ! pgrep -x qobear-daemon
+
+      - name: Unmount .dmg
+        if: always()
+        run: hdiutil detach /tmp/qobear-mnt -force || true
+
+      - name: Upload macOS .dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-${{ matrix.arch }}
+          path: dist-macos/QobearVPN-*-macos-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+
+  package-and-smoke-linux-x64:
+    name: Package & Smoke Test (linux-x64)
+    needs: [secret-and-hygiene-audit, package-and-smoke-win-x64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build & X11 runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ xvfb libxrender1 libxtst6 libxi6 libgl1 fakeroot binutils
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch OpenVPN 3 native dependencies
+        run: python3 scripts/fetch_openvpn_deps.py
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Build C++ daemon & run ctest
+        run: |
+          cmake -S daemon -B daemon/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build daemon/build --parallel $(nproc)
+          ctest --test-dir daemon/build --output-on-failure
+          ./daemon/build/qobear-daemon --smoke-test
+
+      - name: Stage app resources & build .deb
+        run: |
+          VER="${{ needs.package-and-smoke-win-x64.outputs.version }}"
+          mkdir -p desktopApp/resources/common/assets desktopApp/resources/linux-x64
+          cp -R app/src/main/assets/* desktopApp/resources/common/assets/
+          cp daemon/build/qobear-daemon desktopApp/resources/linux-x64/qobear-daemon
+          chmod +x desktopApp/resources/linux-x64/qobear-daemon
+          chmod +x ./gradlew
+          ./gradlew :desktopApp:packageDeb -PskipNativeBuild=true "-PpackageVersion=$VER" --console=plain
+          DEB_PATH=$(find desktopApp/build/compose/binaries/main/deb -name "*.deb" | head -n 1)
+          mkdir -p dist-linux
+          cp "$DEB_PATH" "dist-linux/qobearvpn_${VER}_amd64.deb"
+
+      - name: Install .deb and run --smoke-test
+        env:
+          SKIKO_RENDER_API: SOFTWARE
+        run: |
+          DEB_PATH=$(find dist-linux -name "*.deb" | head -n 1)
+          sudo apt-get install -y "$DEB_PATH"
+          test -x /opt/qobearvpn/bin/QobearVPN
+          DAEMON_BIN=$(find /opt/qobearvpn -name "qobear-daemon" -type f | head -n 1)
+          test -x "$DAEMON_BIN"
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" /opt/qobearvpn/bin/QobearVPN --smoke-test
+          ! pgrep -x qobear-daemon
+          sudo apt-get remove -y qobearvpn
+
+      - name: Upload Linux .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x64
+          path: dist-linux/qobearvpn_*_amd64.deb
           if-no-files-found: error
 
   publish:
     name: Publish GitHub Release
-    needs: [secret-and-hygiene-audit, package-and-smoke-win-x64]
+    needs:
+      - secret-and-hygiene-audit
+      - package-and-smoke-win-x64
+      - package-and-smoke-macos
+      - package-and-smoke-linux-x64
     permissions:
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - name: Download verified artifacts
+      - name: Download all verified artifacts
         uses: actions/download-artifact@v4
         with:
-          name: win-x64-release
           path: release-assets
+          merge-multiple: true
 
-      - name: Verify SHA256SUMS.txt
+      - name: Generate and verify SHA256SUMS.txt
         working-directory: release-assets
-        run: sha256sum -c SHA256SUMS.txt
+        run: |
+          sha256sum QobearVPN-Setup-*-win-x64.exe QobearVPN-*-macos-arm64.dmg QobearVPN-*-macos-x64.dmg qobearvpn_*_amd64.deb > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -135,6 +279,22 @@ jobs:
           tag_name: v${{ needs.package-and-smoke-win-x64.outputs.version }}
           name: QobearVPN v${{ needs.package-and-smoke-win-x64.outputs.version }}
           fail_on_unmatched_files: true
+          body: |
+            ## QobearVPN v${{ needs.package-and-smoke-win-x64.outputs.version }}
+
+            ### Downloads
+            - **Windows (x64)**: `QobearVPN-Setup-${{ needs.package-and-smoke-win-x64.outputs.version }}-win-x64.exe`
+            - **macOS (Apple Silicon arm64)**: `QobearVPN-${{ needs.package-and-smoke-win-x64.outputs.version }}-macos-arm64.dmg`
+            - **macOS (Intel x64)**: `QobearVPN-${{ needs.package-and-smoke-win-x64.outputs.version }}-macos-x64.dmg`
+            - **Linux (x64)**: `qobearvpn_${{ needs.package-and-smoke-win-x64.outputs.version }}_amd64.deb`
+
+            > **macOS Gatekeeper Notice (Unsigned Build):** After dragging `QobearVPN.app` to `/Applications`, clear the quarantine attribute before opening:
+            > ```bash
+            > xattr -cr /Applications/QobearVPN.app
+            > ```
           files: |
             release-assets/QobearVPN-Setup-*-win-x64.exe
+            release-assets/QobearVPN-*-macos-arm64.dmg
+            release-assets/QobearVPN-*-macos-x64.dmg
+            release-assets/qobearvpn_*_amd64.deb
             release-assets/SHA256SUMS.txt

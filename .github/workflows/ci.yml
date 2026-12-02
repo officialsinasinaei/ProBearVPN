@@ -1,4 +1,4 @@
-name: CI (Windows Universal)
+name: CI (Multi-OS Desktop)
 
 on:
   push:
@@ -85,3 +85,126 @@ jobs:
           $p = Start-Process -Wait -PassThru -NoNewWindow -FilePath (Join-Path $installDir "QobearVPN.exe") -ArgumentList "--smoke-test"
           if ($p.ExitCode -ne 0) { throw "Installed QobearVPN.exe --smoke-test failed (exit $($p.ExitCode))" }
           Start-Process -Wait -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"
+
+  build-and-smoke-macos:
+    name: Build & Smoke Test (macos-${{ matrix.arch }})
+    needs: [secret-and-hygiene-audit]
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            cmake_arch: arm64
+            res_dir: macos-arm64
+          - arch: x64
+            cmake_arch: x86_64
+            res_dir: macos-x64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch OpenVPN 3 native dependencies
+        run: python3 scripts/fetch_openvpn_deps.py
+
+      - name: Set up JDK 21 (${{ matrix.arch }})
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+          architecture: ${{ matrix.arch }}
+
+      - name: Build C++ daemon & run ctest
+        run: |
+          cmake -S daemon -B daemon/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=${{ matrix.cmake_arch }}
+          cmake --build daemon/build --parallel $(sysctl -n hw.ncpu)
+          ctest --test-dir daemon/build --output-on-failure
+          ./daemon/build/qobear-daemon --smoke-test
+
+      - name: Stage app resources & build .dmg
+        run: |
+          mkdir -p desktopApp/resources/common/assets desktopApp/resources/${{ matrix.res_dir }}
+          cp -R app/src/main/assets/* desktopApp/resources/common/assets/
+          cp daemon/build/qobear-daemon desktopApp/resources/${{ matrix.res_dir }}/qobear-daemon
+          chmod +x desktopApp/resources/${{ matrix.res_dir }}/qobear-daemon
+          chmod +x ./gradlew
+          ./gradlew :desktopApp:packageDmg -PskipNativeBuild=true "-PpackageVersion=1.0.${{ github.run_number }}" --console=plain
+
+      - name: Mount .dmg, verify arch, and run --smoke-test
+        env:
+          SKIKO_RENDER_API: SOFTWARE
+        run: |
+          DMG_PATH=$(find desktopApp/build/compose/binaries/main/dmg -name "*.dmg" | head -n 1)
+          test -n "$DMG_PATH"
+          hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint /tmp/qobear-mnt
+          file /tmp/qobear-mnt/QobearVPN.app/Contents/MacOS/QobearVPN | grep -q "${{ matrix.cmake_arch }}"
+          DAEMON_BIN=$(find /tmp/qobear-mnt/QobearVPN.app -name "qobear-daemon" -type f | head -n 1)
+          test -n "$DAEMON_BIN"
+          file "$DAEMON_BIN" | grep -q "${{ matrix.cmake_arch }}"
+          test -x "$DAEMON_BIN"
+          /tmp/qobear-mnt/QobearVPN.app/Contents/MacOS/QobearVPN --smoke-test --smoke-dir /tmp/qobear-smoke-data
+          ! pgrep -x qobear-daemon
+
+      - name: Unmount .dmg
+        if: always()
+        run: hdiutil detach /tmp/qobear-mnt -force || true
+
+  build-and-smoke-linux-x64:
+    name: Build & Smoke Test (linux-x64)
+    needs: [secret-and-hygiene-audit]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build & X11 runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ xvfb libxrender1 libxtst6 libxi6 libgl1 fakeroot binutils
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch OpenVPN 3 native dependencies
+        run: python3 scripts/fetch_openvpn_deps.py
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Build C++ daemon & run ctest
+        run: |
+          cmake -S daemon -B daemon/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build daemon/build --parallel $(nproc)
+          ctest --test-dir daemon/build --output-on-failure
+          ./daemon/build/qobear-daemon --smoke-test
+
+      - name: Stage app resources & build .deb
+        run: |
+          mkdir -p desktopApp/resources/common/assets desktopApp/resources/linux-x64
+          cp -R app/src/main/assets/* desktopApp/resources/common/assets/
+          cp daemon/build/qobear-daemon desktopApp/resources/linux-x64/qobear-daemon
+          chmod +x desktopApp/resources/linux-x64/qobear-daemon
+          chmod +x ./gradlew
+          ./gradlew :desktopApp:packageDeb -PskipNativeBuild=true "-PpackageVersion=1.0.${{ github.run_number }}" --console=plain
+
+      - name: Install .deb and run --smoke-test
+        env:
+          SKIKO_RENDER_API: SOFTWARE
+        run: |
+          DEB_PATH=$(find desktopApp/build/compose/binaries/main/deb -name "*.deb" | head -n 1)
+          test -n "$DEB_PATH"
+          sudo apt-get install -y "$DEB_PATH"
+          test -x /opt/qobearvpn/bin/QobearVPN
+          DAEMON_BIN=$(find /opt/qobearvpn -name "qobear-daemon" -type f | head -n 1)
+          test -x "$DAEMON_BIN"
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" /opt/qobearvpn/bin/QobearVPN --smoke-test
+          ! pgrep -x qobear-daemon
+          sudo apt-get remove -y qobearvpn

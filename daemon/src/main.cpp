@@ -140,15 +140,25 @@ int run_smoke_test() {
     }
     HMODULE wintun = LoadLibraryW(dll_path.c_str());
     if (!wintun) {
-        std::cerr << "{\"status\":\"error\",\"wintun_loaded\":false,\"error\":\"Failed to load wintun.dll\"}\n";
+        std::cerr << "{\"status\":\"error\",\"platform\":\"windows\",\"wintun_loaded\":false,\"error\":\"Failed to load wintun.dll\"}\n";
         return 1;
     }
     FreeLibrary(wintun);
-#endif
     qobear::OvpnEngine engine;
     (void)engine;
-    std::cout << "{\"status\":\"ok\",\"wintun_loaded\":true}\n";
+    std::cout << "{\"status\":\"ok\",\"platform\":\"windows\",\"wintun_loaded\":true}\n";
     return 0;
+#elif defined(__APPLE__)
+    qobear::OvpnEngine engine;
+    (void)engine;
+    std::cout << "{\"status\":\"ok\",\"platform\":\"macos\"}\n";
+    return 0;
+#else
+    qobear::OvpnEngine engine;
+    (void)engine;
+    std::cout << "{\"status\":\"ok\",\"platform\":\"linux\"}\n";
+    return 0;
+#endif
 }
 
 }  // namespace
@@ -190,10 +200,16 @@ int main(int argc, char** argv) {
     }
 
     int rc = 0;
-#ifdef _WIN32
     if (smoke_test) {
         rc = run_smoke_test();
-    } else if (install_mode) {
+#ifdef _WIN32
+        WSACleanup();
+#endif
+        return rc;
+    }
+
+#ifdef _WIN32
+    if (install_mode) {
         rc = qobear::install_windows_service();
     } else if (uninstall_mode) {
         rc = qobear::uninstall_windows_service();

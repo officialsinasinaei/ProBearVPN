@@ -18,6 +18,7 @@ import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.runtime.withFrameNanos
 import com.qorvhex.qobearvpn.desktop.ipc.DaemonIpcClient
 import com.qorvhex.qobearvpn.desktop.ipc.DaemonIpcTunnelEngine
+import com.qorvhex.qobearvpn.desktop.ipc.UnixDomainSocketTransport
 import com.qorvhex.qobearvpn.desktop.ipc.WindowsNamedPipeTransport
 import com.qorvhex.qobearvpn.desktop.storage.DesktopVaultStorage
 import com.qorvhex.qobearvpn.model.ConnectionPhase
@@ -106,48 +107,69 @@ private fun applyWindowsDarkTitleBar(awtWindow: Window, dark: Boolean) {
     }
 }
 
-private fun resolveSmokeDaemonExe(): File? {
+private fun isWindowsOs(): Boolean =
+    System.getProperty("os.name").orEmpty().lowercase().contains("win")
+
+private fun resolveSmokeDaemonBinary(): File? {
+    val exeName = if (isWindowsOs()) "qobear-daemon.exe" else "qobear-daemon"
+    val resourcesDir = System.getProperty("compose.application.resources.dir")?.let { File(it) }
     val appDir = runCatching {
         File(SingleInstanceGuard::class.java.protectionDomain.codeSource.location.toURI()).parentFile
     }.getOrNull()
     val candidates = listOfNotNull(
-        appDir?.let { File(it, "qobear-daemon.exe") },
-        appDir?.parentFile?.let { File(it, "qobear-daemon.exe") },
-        File(System.getProperty("user.dir"), "qobear-daemon.exe"),
-        File(System.getProperty("user.dir"), "daemon/build/qobear-daemon.exe"),
-        File(System.getProperty("user.dir"), "daemon/build/Release/qobear-daemon.exe"),
+        resourcesDir?.let { File(it, exeName) },
+        appDir?.let { File(it, exeName) },
+        appDir?.parentFile?.let { File(it, exeName) },
+        appDir?.parentFile?.let { File(it, "Resources/$exeName") },
+        appDir?.parentFile?.let { File(it, "app/resources/$exeName") },
+        File(System.getProperty("user.dir"), exeName),
+        File(System.getProperty("user.dir"), "daemon/build/$exeName"),
+        File(System.getProperty("user.dir"), "daemon/build/Release/$exeName"),
     )
     return candidates.firstOrNull { it.isFile }
 }
 
 private fun runDaemonSmokeAndIpcCheck(): Boolean {
-    val daemonExe = resolveSmokeDaemonExe()
-    if (daemonExe == null) {
-        System.err.println("SMOKE_TEST_FAIL: qobear-daemon.exe not found")
+    val daemonBin = resolveSmokeDaemonBinary()
+    if (daemonBin == null) {
+        System.err.println("SMOKE_TEST_FAIL: qobear-daemon binary not found")
         return false
     }
-    val wintunDll = File(daemonExe.parentFile, "wintun.dll")
-    if (!wintunDll.isFile) {
-        System.err.println("SMOKE_TEST_FAIL: wintun.dll not found next to ${daemonExe.absolutePath}")
-        return false
+    val isWin = isWindowsOs()
+    if (isWin) {
+        val wintunDll = File(daemonBin.parentFile, "wintun.dll")
+        if (!wintunDll.isFile) {
+            System.err.println("SMOKE_TEST_FAIL: wintun.dll not found next to ${daemonBin.absolutePath}")
+            return false
+        }
+    } else {
+        if (!daemonBin.canExecute()) {
+            daemonBin.setExecutable(true)
+        }
+        if (!daemonBin.canExecute()) {
+            System.err.println("SMOKE_TEST_FAIL: qobear-daemon is not executable: ${daemonBin.absolutePath}")
+            return false
+        }
     }
 
-    val smokeProc = ProcessBuilder(daemonExe.absolutePath, "--smoke-test")
+    val smokeProc = ProcessBuilder(daemonBin.absolutePath, "--smoke-test")
         .redirectErrorStream(true)
         .start()
     val smokeOut = smokeProc.inputStream.bufferedReader().readText()
     val smokeRc = smokeProc.waitFor()
-    if (smokeRc != 0 || !smokeOut.contains("wintun_loaded")) {
+    if (smokeRc != 0 || !smokeOut.contains("\"status\":\"ok\"")) {
         System.err.println("SMOKE_TEST_FAIL: daemon --smoke-test failed (rc=$smokeRc): $smokeOut")
         return false
     }
 
-    val pipeName = "\\\\.\\pipe\\qobear-smoke-${ProcessHandle.current().pid()}"
-    val ipcProc = ProcessBuilder(daemonExe.absolutePath, "--console", "--endpoint", pipeName)
+    val pid = ProcessHandle.current().pid()
+    val endpoint = if (isWin) "\\\\.\\pipe\\qobear-smoke-$pid" else "/tmp/qobear-smoke-$pid.sock"
+    val ipcProc = ProcessBuilder(daemonBin.absolutePath, "--console", "--endpoint", endpoint)
         .redirectErrorStream(true)
         .start()
     try {
-        val client = DaemonIpcClient(WindowsNamedPipeTransport(pipeName))
+        val transport = if (isWin) WindowsNamedPipeTransport(endpoint) else UnixDomainSocketTransport(endpoint)
+        val client = DaemonIpcClient(transport)
         var connected = false
         for (attempt in 1..20) {
             val ok = runCatching {
@@ -161,12 +183,15 @@ private fun runDaemonSmokeAndIpcCheck(): Boolean {
             Thread.sleep(100)
         }
         if (!connected) {
-            System.err.println("SMOKE_TEST_FAIL: Named Pipe IPC round-trip failed on $pipeName")
+            System.err.println("SMOKE_TEST_FAIL: IPC round-trip failed on $endpoint")
             return false
         }
     } finally {
         ipcProc.destroyForcibly()
         runCatching { ipcProc.waitFor() }
+        if (!isWin) {
+            runCatching { File(endpoint).delete() }
+        }
     }
     return true
 }
@@ -246,8 +271,13 @@ fun main(args: Array<String>) {
                     withFrameNanos { }
                     withFrameNanos { }
                 }
-                if (catalog.profiles.isEmpty()) {
-                    System.err.println("SMOKE_TEST_FAIL: empty profile catalog")
+                val excluded = setOf("SG", "MX", "JP")
+                val hasExcluded = catalog.profiles.any { p ->
+                    val prefix = p.id.substringBefore('-').uppercase()
+                    prefix in excluded
+                }
+                if (catalog.profiles.isEmpty() || hasExcluded) {
+                    System.err.println("SMOKE_TEST_FAIL: invalid profile catalog (count=${catalog.profiles.size}, hasExcluded=$hasExcluded)")
                     instanceGuard.release()
                     smokeTempDir?.deleteRecursively()
                     exitProcess(1)

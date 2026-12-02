@@ -46,15 +46,26 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "QobearVPN"
-            packageVersion = "1.0.0"
+            val rawVersion = (project.findProperty("packageVersion") as String?)?.trim().orEmpty()
+            val numericVersion = rawVersion.substringBefore('-').substringBefore('+').ifBlank { "1.0.0" }
+            packageVersion = numericVersion
             vendor = "Qorvhex"
             description = "QobearVPN — OpenVPN 3 Desktop Client"
             includeAllModules = true
+            appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
 
             windows {
                 iconFile.set(project.file("../packaging/windows/qobear.ico"))
                 menuGroup = "QobearVPN"
                 upgradeUuid = "9a7e4f12-3b8c-4d6e-9f0a-1b2c3d4e5f60"
+            }
+
+            macOS {
+                bundleID = "com.qorvhex.qobearvpn"
+            }
+
+            linux {
+                packageName = "qobearvpn"
             }
         }
     }

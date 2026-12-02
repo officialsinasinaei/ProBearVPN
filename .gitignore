@@ -21,6 +21,9 @@ third_party/openvpn3/*.tar.gz
 __pycache__/
 *.pyc
 
+# Staged desktop packaging resources
+desktopApp/resources/
+
 # Signing keys & secrets (never commit release keystores or env files)
 *.env*
 *.jks
