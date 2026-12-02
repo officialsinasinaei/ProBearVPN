@@ -68,15 +68,22 @@ jobs:
           distribution: "temurin"
           java-version: "21"
 
+      - name: Set up MinGW-w64 (GCC + CMake + Ninja)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+
       - name: Build C++ daemon & run ctest
-        shell: pwsh
+        shell: msys2 {0}
         run: |
-          cmake -S daemon -B daemon/build -A x64
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build daemon/build --config Release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir daemon/build -C Release --output-on-failure
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -S daemon -B daemon/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build daemon/build -j$(nproc)
+          ctest --test-dir daemon/build --output-on-failure
 
       - name: Build Windows installer, portable zip, and SHA256SUMS.txt
         shell: pwsh
