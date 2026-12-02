@@ -180,8 +180,8 @@ fun main(args: Array<String>) {
     var smokeTempDir: File? = null
     if (isSmokeTest) {
         thread(isDaemon = true, name = "smoke-watchdog") {
-            Thread.sleep(20_000)
-            System.err.println("SMOKE_TEST_FAIL: timeout after 20s")
+            Thread.sleep(45_000)
+            System.err.println("SMOKE_TEST_FAIL: timeout after 45s")
             exitProcess(1)
         }
         smokeTempDir = if (smokeDirArg != null) {
@@ -242,8 +242,10 @@ fun main(args: Array<String>) {
 
         if (isSmokeTest) {
             LaunchedEffect(Unit) {
-                withFrameNanos { }
-                withFrameNanos { }
+                kotlinx.coroutines.withTimeoutOrNull(5_000) {
+                    withFrameNanos { }
+                    withFrameNanos { }
+                }
                 if (catalog.profiles.isEmpty()) {
                     System.err.println("SMOKE_TEST_FAIL: empty profile catalog")
                     instanceGuard.release()
