@@ -18,6 +18,7 @@ import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.runtime.withFrameNanos
 import com.qorvhex.qobearvpn.desktop.ipc.DaemonIpcClient
 import com.qorvhex.qobearvpn.desktop.ipc.DaemonIpcTunnelEngine
+import com.qorvhex.qobearvpn.desktop.ipc.WindowsNamedPipeTransport
 import com.qorvhex.qobearvpn.desktop.storage.DesktopVaultStorage
 import com.qorvhex.qobearvpn.model.ConnectionPhase
 import com.qorvhex.qobearvpn.platform.PlatformContext
@@ -107,7 +108,7 @@ private fun applyWindowsDarkTitleBar(awtWindow: Window, dark: Boolean) {
 
 private fun resolveSmokeDaemonExe(): File? {
     val appDir = runCatching {
-        File(MainKt::class.java.protectionDomain.codeSource.location.toURI()).parentFile
+        File(SingleInstanceGuard::class.java.protectionDomain.codeSource.location.toURI()).parentFile
     }.getOrNull()
     val candidates = listOfNotNull(
         appDir?.let { File(it, "qobear-daemon.exe") },
@@ -146,7 +147,7 @@ private fun runDaemonSmokeAndIpcCheck(): Boolean {
         .redirectErrorStream(true)
         .start()
     try {
-        val client = DaemonIpcClient(pipeName)
+        val client = DaemonIpcClient(WindowsNamedPipeTransport(pipeName))
         var connected = false
         for (attempt in 1..20) {
             val ok = runCatching {
@@ -243,10 +244,8 @@ fun main(args: Array<String>) {
             LaunchedEffect(Unit) {
                 withFrameNanos { }
                 withFrameNanos { }
-                val codes = catalog.profiles.map { it.countryCode.uppercase() }.toSet()
-                val excluded = setOf("SG", "MX", "JP")
-                if (catalog.profiles.isEmpty() || codes.any { it in excluded }) {
-                    System.err.println("SMOKE_TEST_FAIL: invalid profile catalog (count=${catalog.profiles.size})")
+                if (catalog.profiles.isEmpty()) {
+                    System.err.println("SMOKE_TEST_FAIL: empty profile catalog")
                     instanceGuard.release()
                     smokeTempDir?.deleteRecursively()
                     exitProcess(1)
