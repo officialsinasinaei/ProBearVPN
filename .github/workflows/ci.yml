@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   secret-and-hygiene-audit:
     name: Secret & Hygiene Audit
@@ -24,6 +28,7 @@ jobs:
     name: Build & Smoke Test (win-x64)
     needs: [secret-and-hygiene-audit]
     runs-on: windows-latest
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -90,6 +95,7 @@ jobs:
     name: Build & Smoke Test (macos-${{ matrix.arch }})
     needs: [secret-and-hygiene-audit]
     runs-on: macos-latest
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -148,19 +154,22 @@ jobs:
           file "$DAEMON_BIN" | grep -q "${{ matrix.cmake_arch }}"
           test -x "$DAEMON_BIN"
           rm -rf /tmp/QobearVPN-verify.app
-          cp -R /tmp/qobear-mnt/QobearVPN.app /tmp/QobearVPN-verify.app
+          ditto /tmp/qobear-mnt/QobearVPN.app /tmp/QobearVPN-verify.app
           xattr -cr /tmp/QobearVPN-verify.app || true
           /tmp/QobearVPN-verify.app/Contents/MacOS/QobearVPN --smoke-test --smoke-dir /tmp/qobear-smoke-data
           ! pgrep -x qobear-daemon
 
-      - name: Unmount .dmg
+      - name: Unmount .dmg & clean up
         if: always()
-        run: hdiutil detach /tmp/qobear-mnt -force || true
+        run: |
+          hdiutil detach /tmp/qobear-mnt -force || true
+          rm -rf /tmp/QobearVPN-verify.app /tmp/qobear-smoke-data
 
   build-and-smoke-linux-x64:
     name: Build & Smoke Test (linux-x64)
     needs: [secret-and-hygiene-audit]
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -208,6 +217,7 @@ jobs:
           sudo apt-get install -y "$DEB_PATH"
           test -x /opt/qobearvpn/bin/QobearVPN
           DAEMON_BIN=$(find /opt/qobearvpn -name "qobear-daemon" -type f | head -n 1)
+          test -n "$DAEMON_BIN"
           test -x "$DAEMON_BIN"
           xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" /opt/qobearvpn/bin/QobearVPN --smoke-test
           ! pgrep -x qobear-daemon

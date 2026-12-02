@@ -14,25 +14,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   secret-and-hygiene-audit:
     name: Secret & Hygiene Audit
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run secret & hygiene audit
-        shell: pwsh
-        run: ./scripts/audit-secrets.ps1
-
-  package-and-smoke-win-x64:
-    name: Package & Smoke Test (win-x64)
-    needs: [secret-and-hygiene-audit]
     runs-on: windows-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-
       - name: Resolve release version
         id: meta
         shell: pwsh
@@ -41,6 +34,17 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($raw)) { $raw = "${{ github.ref_name }}" }
           $ver = $raw.TrimStart('v')
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Run secret & hygiene audit
+        shell: pwsh
+        run: ./scripts/audit-secrets.ps1
+
+  package-and-smoke-win-x64:
+    name: Package & Smoke Test (win-x64)
+    needs: [secret-and-hygiene-audit]
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -86,14 +90,14 @@ jobs:
       - name: Build Windows installer
         shell: pwsh
         run: |
-          ./packaging/windows/build-installer.ps1 -Version "${{ steps.meta.outputs.version }}"
+          ./packaging/windows/build-installer.ps1 -Version "${{ needs.secret-and-hygiene-audit.outputs.version }}"
 
       - name: Smoke test silent .exe installer & uninstaller
         shell: pwsh
         env:
           SKIKO_RENDER_API: SOFTWARE
         run: |
-          $ver = "${{ steps.meta.outputs.version }}"
+          $ver = "${{ needs.secret-and-hygiene-audit.outputs.version }}"
           $exe = (Resolve-Path "packaging/windows/dist/QobearVPN-Setup-$ver-win-x64.exe").Path
           $installDir = "C:\Temp\QobearInstallVerify"
           Start-Process -Wait -FilePath $exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/ALLUSERS","/DIR=$installDir"
@@ -110,8 +114,9 @@ jobs:
 
   package-and-smoke-macos:
     name: Package & Smoke Test (macos-${{ matrix.arch }})
-    needs: [secret-and-hygiene-audit, package-and-smoke-win-x64]
+    needs: [secret-and-hygiene-audit]
     runs-on: macos-latest
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -149,7 +154,7 @@ jobs:
 
       - name: Stage app resources & build .dmg
         run: |
-          VER="${{ needs.package-and-smoke-win-x64.outputs.version }}"
+          VER="${{ needs.secret-and-hygiene-audit.outputs.version }}"
           mkdir -p desktopApp/resources/common/assets desktopApp/resources/${{ matrix.res_dir }}
           cp -R app/src/main/assets/* desktopApp/resources/common/assets/
           cp daemon/build/qobear-daemon desktopApp/resources/${{ matrix.res_dir }}/qobear-daemon
@@ -173,14 +178,16 @@ jobs:
           file "$DAEMON_BIN" | grep -q "${{ matrix.cmake_arch }}"
           test -x "$DAEMON_BIN"
           rm -rf /tmp/QobearVPN-verify.app
-          cp -R /tmp/qobear-mnt/QobearVPN.app /tmp/QobearVPN-verify.app
+          ditto /tmp/qobear-mnt/QobearVPN.app /tmp/QobearVPN-verify.app
           xattr -cr /tmp/QobearVPN-verify.app || true
           /tmp/QobearVPN-verify.app/Contents/MacOS/QobearVPN --smoke-test --smoke-dir /tmp/qobear-smoke-data
           ! pgrep -x qobear-daemon
 
-      - name: Unmount .dmg
+      - name: Unmount .dmg & clean up
         if: always()
-        run: hdiutil detach /tmp/qobear-mnt -force || true
+        run: |
+          hdiutil detach /tmp/qobear-mnt -force || true
+          rm -rf /tmp/QobearVPN-verify.app /tmp/qobear-smoke-data
 
       - name: Upload macOS .dmg
         uses: actions/upload-artifact@v4
@@ -191,8 +198,9 @@ jobs:
 
   package-and-smoke-linux-x64:
     name: Package & Smoke Test (linux-x64)
-    needs: [secret-and-hygiene-audit, package-and-smoke-win-x64]
+    needs: [secret-and-hygiene-audit]
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -224,7 +232,7 @@ jobs:
 
       - name: Stage app resources & build .deb
         run: |
-          VER="${{ needs.package-and-smoke-win-x64.outputs.version }}"
+          VER="${{ needs.secret-and-hygiene-audit.outputs.version }}"
           mkdir -p desktopApp/resources/common/assets desktopApp/resources/linux-x64
           cp -R app/src/main/assets/* desktopApp/resources/common/assets/
           cp daemon/build/qobear-daemon desktopApp/resources/linux-x64/qobear-daemon
@@ -243,6 +251,7 @@ jobs:
           sudo apt-get install -y "$DEB_PATH"
           test -x /opt/qobearvpn/bin/QobearVPN
           DAEMON_BIN=$(find /opt/qobearvpn -name "qobear-daemon" -type f | head -n 1)
+          test -n "$DAEMON_BIN"
           test -x "$DAEMON_BIN"
           xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" /opt/qobearvpn/bin/QobearVPN --smoke-test
           ! pgrep -x qobear-daemon
@@ -281,17 +290,17 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ needs.package-and-smoke-win-x64.outputs.version }}
-          name: QobearVPN v${{ needs.package-and-smoke-win-x64.outputs.version }}
+          tag_name: v${{ needs.secret-and-hygiene-audit.outputs.version }}
+          name: QobearVPN v${{ needs.secret-and-hygiene-audit.outputs.version }}
           fail_on_unmatched_files: true
           body: |
-            ## QobearVPN v${{ needs.package-and-smoke-win-x64.outputs.version }}
+            ## QobearVPN v${{ needs.secret-and-hygiene-audit.outputs.version }}
 
             ### Downloads
-            - **Windows (x64)**: `QobearVPN-Setup-${{ needs.package-and-smoke-win-x64.outputs.version }}-win-x64.exe`
-            - **macOS (Apple Silicon arm64)**: `QobearVPN-${{ needs.package-and-smoke-win-x64.outputs.version }}-macos-arm64.dmg`
-            - **macOS (Intel x64)**: `QobearVPN-${{ needs.package-and-smoke-win-x64.outputs.version }}-macos-x64.dmg`
-            - **Linux (x64)**: `qobearvpn_${{ needs.package-and-smoke-win-x64.outputs.version }}_amd64.deb`
+            - **Windows (x64)**: `QobearVPN-Setup-${{ needs.secret-and-hygiene-audit.outputs.version }}-win-x64.exe`
+            - **macOS (Apple Silicon arm64)**: `QobearVPN-${{ needs.secret-and-hygiene-audit.outputs.version }}-macos-arm64.dmg`
+            - **macOS (Intel x64)**: `QobearVPN-${{ needs.secret-and-hygiene-audit.outputs.version }}-macos-x64.dmg`
+            - **Linux (x64)**: `qobearvpn_${{ needs.secret-and-hygiene-audit.outputs.version }}_amd64.deb`
 
             > **macOS Gatekeeper Notice (Unsigned Build):** After dragging `QobearVPN.app` to `/Applications`, clear the quarantine attribute before opening:
             > ```bash
