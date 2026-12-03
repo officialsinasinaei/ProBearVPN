@@ -11,3 +11,7 @@ Use `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, and `won
 ### Domain docs
 
 This is a single-context repo. See `docs/agents/domain.md`.
+
+### Desktop CI & Release
+
+Desktop CI/Release runs on `origin` (`officialsinasinaei/QobearVPN`). See `docs/agents/release.md` and `CODING_STANDARDS.md`.
