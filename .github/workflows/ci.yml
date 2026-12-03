@@ -216,7 +216,7 @@ jobs:
         run: |
           DEB_PATH=$(find desktopApp/build/compose/binaries/main/deb -name "*.deb" | head -n 1)
           test -n "$DEB_PATH"
-          sudo apt-get install -y "$DEB_PATH"
+          sudo apt-get install -y "./$DEB_PATH"
           test -x /opt/qobearvpn/bin/QobearVPN
           DAEMON_BIN=$(find /opt/qobearvpn -name "qobear-daemon" -type f | head -n 1)
           test -n "$DAEMON_BIN"
