@@ -278,6 +278,26 @@ class QobearStrings(val fa: Boolean) {
         }
         code == "CORE_UNAVAILABLE" -> if (fa) "کتابخانه بومی OpenVPN بارگذاری نشد." else "Native OpenVPN library unavailable."
         code == "VPN_DENIED" -> if (fa) "مجوز ساخت شبکه VPN توسط سیستم صادر نشد." else "Android VPN permission denied."
+        code.equals("DAEMON_UNAVAILABLE", ignoreCase = true) || code.contains("DAEMON_UNAVAILABLE", ignoreCase = true) -> if (fa) {
+            "سرویس پس‌زمینه VPN (QobearVpnDaemon) در حال اجرا نیست. برنامه را ببندید و با دسترسی Administrator اجرا کنید یا دستور «sc start QobearVpnDaemon» را در CMD (Administrator) بزنید؛ در صورت تکرار، نصاب کامل را دوباره نصب کنید."
+        } else {
+            "Background VPN service (QobearVpnDaemon) is not running. Run ProBearVPN as Administrator, start 'QobearVpnDaemon' in Windows Services, or reinstall using the full installer."
+        }
+        code.equals("DAEMON_TIMEOUT", ignoreCase = true) || code.contains("DAEMON_TIMEOUT", ignoreCase = true) -> if (fa) {
+            "پاسخی از سرویس پس‌زمینه VPN دریافت نشد (تایم‌اوت). چند ثانیه صبر کرده و دوباره تلاش کنید یا سرویس QobearVpnDaemon را ری‌استارت نمایید."
+        } else {
+            "Background VPN service did not respond in time. Retry in a few seconds or restart the QobearVpnDaemon service."
+        }
+        code.equals("DAEMON_BINARY_MISSING", ignoreCase = true) || code.contains("DAEMON_BINARY_MISSING", ignoreCase = true) -> if (fa) {
+            "فایل‌های هسته VPN (qobear-daemon.exe) در پوشه نصب یافت نشد. برنامه را با فایل نصاب رسمی ProBearVPN مجدداً نصب کنید."
+        } else {
+            "Core daemon files (qobear-daemon.exe) are missing from the installation folder. Reinstall ProBearVPN using the official installer."
+        }
+        code.equals("WINTUN_UNAVAILABLE", ignoreCase = true) || code.contains("wintun", ignoreCase = true) -> if (fa) {
+            "درایور شبکه مجازی Wintun بارگذاری نشد. مطمئن شوید wintun.dll کنار برنامه وجود دارد و سرویس با دسترسی Administrator اجرا می‌شود."
+        } else {
+            "Wintun virtual network adapter failed to initialize. Ensure wintun.dll is present and QobearVpnDaemon runs with Administrator privileges."
+        }
         else -> {
             val clean = code.trim().take(80)
             if (fa) "خطای اتصال (\u2066$clean\u2069)" else "Connection error ($clean)"

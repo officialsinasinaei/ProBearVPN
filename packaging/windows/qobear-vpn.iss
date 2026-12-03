@@ -2,12 +2,12 @@
 ; Bundles Compose Desktop app + JRE, qobear-daemon.exe, wintun.dll, and VPN assets,
 ; and registers/starts the QobearVpnDaemon Windows Service.
 
-#define MyAppName "QobearVPN"
+#define MyAppName "ProBearVPN"
 #ifndef MyAppVersion
   #define MyAppVersion "1.0.0"
 #endif
 #define MyAppPublisher "Qorvhex"
-#define MyAppExeName "QobearVPN.exe"
+#define MyAppExeName "ProBearVPN.exe"
 #define MyDaemonExeName "qobear-daemon.exe"
 #define MyServiceName "QobearVpnDaemon"
 
@@ -28,7 +28,7 @@ WizardStyle=modern
 SetupIconFile=qobear.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 OutputDir=dist
-OutputBaseFilename=QobearVPN-Setup-{#MyAppVersion}-win-x64
+OutputBaseFilename=ProBearVPN-Setup-{#MyAppVersion}-win-x64
 CloseApplications=yes
 RestartApplications=no
 
@@ -45,7 +45,7 @@ Type: filesandordirs; Name: "{app}\runtime"
 
 [Files]
 ; Compose Desktop distributable (QobearVPN.exe + bundled JRE runtime + app jars)
-Source: "..\..\desktopApp\build\compose\binaries\main\app\QobearVPN\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\desktopApp\build\compose\binaries\main\app\ProBearVPN\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Privileged C++ OpenVPN 3 daemon + Wintun driver DLL
 Source: "..\..\daemon\build\qobear-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\daemon\build\wintun.dll"; DestDir: "{app}"; Flags: ignoreversion
@@ -75,7 +75,7 @@ begin
   if CurStep = ssInstall then
   begin
     // Stop running GUI and daemon service before overwriting binaries on upgrade
-    Exec('taskkill.exe', '/F /IM QobearVPN.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('taskkill.exe', '/F /IM ProBearVPN.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec('sc.exe', 'stop QobearVpnDaemon', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Sleep(800);
   end;

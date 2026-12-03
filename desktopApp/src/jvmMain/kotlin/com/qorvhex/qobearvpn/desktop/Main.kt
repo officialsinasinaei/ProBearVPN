@@ -306,7 +306,7 @@ fun main(args: Array<String>) {
         if (traySupported && appIcon != null) {
             Tray(
                 icon = appIcon,
-                tooltip = "QobearVPN — $statusLabel",
+                tooltip = "ProBearVPN — $statusLabel",
                 onAction = { isWindowVisible = true },
                 menu = {
                     Item(
@@ -340,7 +340,7 @@ fun main(args: Array<String>) {
                     )
                     Separator()
                     Item(
-                        text = "Quit QobearVPN",
+                        text = "Quit ProBearVPN",
                         onClick = { quitApp() },
                     )
                 },
@@ -356,7 +356,7 @@ fun main(args: Array<String>) {
                 }
             },
             visible = isWindowVisible,
-            title = "QobearVPN",
+            title = "ProBearVPN",
             icon = appIcon,
             state = rememberWindowState(width = 430.dp, height = 840.dp),
         ) {

@@ -81,8 +81,8 @@ try {
     Pop-Location
 }
 
-$AppImageDir = Join-Path $RepoRoot "desktopApp\build\compose\binaries\main\app\QobearVPN"
-if (-not (Test-Path (Join-Path $AppImageDir "QobearVPN.exe"))) {
+$AppImageDir = Join-Path $RepoRoot "desktopApp\build\compose\binaries\main\app\ProBearVPN"
+if (-not (Test-Path (Join-Path $AppImageDir "ProBearVPN.exe"))) {
     throw "Expected app image not found at $AppImageDir"
 }
 
@@ -102,7 +102,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "ISCC.exe failed with exit code $LASTEXITCODE"
 }
 
-$InstallerPath = Join-Path $OutputDir "QobearVPN-Setup-$Version-win-x64.exe"
+$InstallerPath = Join-Path $OutputDir "ProBearVPN-Setup-$Version-win-x64.exe"
 if (-not (Test-Path $InstallerPath)) {
     throw "Expected installer not found at $InstallerPath"
 }

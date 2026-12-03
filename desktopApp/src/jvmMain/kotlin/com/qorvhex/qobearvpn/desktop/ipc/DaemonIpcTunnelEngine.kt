@@ -160,6 +160,7 @@ class DaemonIpcTunnelEngine(
 
         connectJob = scope.launch {
             try {
+                ensureDaemonReachable()
                 val res = withTimeoutOrNull(5_000L) {
                     ipc.connect(
                         DaemonConnectRequest(
@@ -180,28 +181,63 @@ class DaemonIpcTunnelEngine(
                 }
                 if (sessionGeneration.get() != gen) return@launch
                 if (res == null) {
-                    throw DaemonIpcException("Daemon IPC connect timed out")
+                    throw DaemonIpcException("DAEMON_TIMEOUT")
                 }
                 startPolling(gen)
             } catch (e: Exception) {
                 if (sessionGeneration.get() != gen) return@launch
                 val msg = e.message ?: "DAEMON_UNAVAILABLE"
                 ConnectionLogStore.append("DaemonIPC", "Connect failed: $msg", isError = true)
+                val mappedError = when {
+                    msg.contains("DAEMON_BINARY_MISSING", true) -> "DAEMON_BINARY_MISSING"
+                    msg.contains("DAEMON_TIMEOUT", true) || msg.contains("timed out", true) -> "DAEMON_TIMEOUT"
+                    msg.contains("wintun", true) -> "WINTUN_UNAVAILABLE"
+                    msg.contains("pipe", true) || msg.contains("socket", true) ||
+                        msg.contains("reach", true) || msg.contains("DAEMON_UNAVAILABLE", true) -> "DAEMON_UNAVAILABLE"
+                    else -> msg
+                }
                 mutable.update { current ->
                     current.copy(
                         phase = ConnectionPhase.ERROR,
-                        error = if (msg.contains("pipe", true) || msg.contains("socket", true) ||
-                            msg.contains("reach", true) || msg.contains("timed out", true)
-                        ) {
-                            "DAEMON_UNAVAILABLE"
-                        } else {
-                            msg
-                        },
+                        error = mappedError,
                     )
                 }
             }
         }
         return true
+    }
+
+    private suspend fun ensureDaemonReachable() {
+        val quickPing = runCatching { withTimeoutOrNull(800L) { ipc.ping() } }.getOrNull()
+        if (quickPing != null) return
+
+        val isWindows = System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)
+        if (!isWindows) return
+
+        val exeFile = runCatching {
+            ProcessHandle.current().info().command().orElse(null)?.let { File(it) }
+        }.getOrNull()
+        if (exeFile != null && exeFile.name.equals("ProBearVPN.exe", ignoreCase = true)) {
+            val daemonExe = File(exeFile.parentFile, "qobear-daemon.exe")
+            if (!daemonExe.isFile) {
+                throw DaemonIpcException("DAEMON_BINARY_MISSING")
+            }
+        }
+
+        runCatching {
+            val proc = ProcessBuilder("sc.exe", "start", "QobearVpnDaemon")
+                .redirectErrorStream(true)
+                .start()
+            if (!proc.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                proc.destroyForcibly()
+            }
+        }
+
+        repeat(10) {
+            delay(250L)
+            val ready = runCatching { withTimeoutOrNull(500L) { ipc.ping() } }.getOrNull()
+            if (ready != null) return
+        }
     }
 
     override fun disconnect(): Boolean {
