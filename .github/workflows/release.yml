@@ -176,11 +176,13 @@ jobs:
           DAEMON_BIN=$(find /tmp/qobear-mnt/QobearVPN.app -name "qobear-daemon" -type f | head -n 1)
           test -n "$DAEMON_BIN"
           file "$DAEMON_BIN" | grep -q "${{ matrix.cmake_arch }}"
-          test -x "$DAEMON_BIN"
+          test -f "$DAEMON_BIN"
           rm -rf /tmp/QobearVPN-verify.app
           ditto /tmp/qobear-mnt/QobearVPN.app /tmp/QobearVPN-verify.app
           xattr -cr /tmp/QobearVPN-verify.app || true
           /tmp/QobearVPN-verify.app/Contents/MacOS/QobearVPN --smoke-test --smoke-dir /tmp/qobear-smoke-data
+          VERIFY_DAEMON=$(find /tmp/QobearVPN-verify.app -name "qobear-daemon" -type f | head -n 1)
+          test -x "$VERIFY_DAEMON"
           ! pgrep -x qobear-daemon
 
       - name: Unmount .dmg & clean up

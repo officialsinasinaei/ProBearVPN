@@ -14,6 +14,7 @@
 #else
 #include <cerrno>
 #include <cstring>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -364,7 +365,15 @@ void IpcServer::accept_loop() {
     if (sd) LocalFree(sd);
 #else
     while (running_.load()) {
-        int client = ::accept(listen_fd_, nullptr, nullptr);
+        int fd = listen_fd_;
+        if (fd < 0) break;
+        pollfd pfd{fd, POLLIN, 0};
+        int pr = ::poll(&pfd, 1, 150);
+        if (pr == 0 || (pr < 0 && errno == EINTR)) {
+            continue;
+        }
+        if (pr < 0) break;
+        int client = ::accept(fd, nullptr, nullptr);
         if (client < 0) {
             if (!running_.load()) break;
             continue;

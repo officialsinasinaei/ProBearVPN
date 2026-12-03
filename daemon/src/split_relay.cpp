@@ -171,6 +171,7 @@ void SplitBypassRelay::close_socket_raw(SocketHandle s) {
 #ifdef _WIN32
     closesocket(static_cast<SOCKET>(s));
 #else
+    ::shutdown(s, SHUT_RDWR);
     ::close(s);
 #endif
 }
@@ -282,8 +283,22 @@ void SplitBypassRelay::accept_loop() {
             break;
         }
 #else
-        int client = ::accept(listen_sock_, reinterpret_cast<sockaddr*>(&peer), &peer_len);
+        int ls = listen_sock_;
+        if (ls < 0) break;
+        pollfd pfd{ls, POLLIN, 0};
+        int pr = ::poll(&pfd, 1, 150);
+        if (pr == 0 || (pr < 0 && errno == EINTR)) {
+            continue;
+        }
+        if (pr < 0) {
+            if (!closed_.load()) {
+                LogRing::instance().append("SplitRelay", "Relay poll halted", "ERROR");
+            }
+            break;
+        }
+        int client = ::accept(ls, reinterpret_cast<sockaddr*>(&peer), &peer_len);
         if (client < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
             if (!closed_.load()) {
                 LogRing::instance().append("SplitRelay", "Relay accept halted", "ERROR");
             }
