@@ -79,7 +79,6 @@ fun HomeScreen(
     onOpenTelegram: () -> Unit,
     onOpenAccountSettings: () -> Unit,
     onRetryCustomAuth: (String?) -> Unit = {},
-    onRetryProtonAuth: (String?) -> Unit = {},
 ) {
     val palette = LocalNothingPalette.current
 
@@ -157,7 +156,6 @@ fun HomeScreen(
                         .clickable {
                             when (connection.error) {
                                 "CUSTOM_AUTH_FAILED" -> onRetryCustomAuth(connection.profileId)
-                                "PROTON_AUTH_FAILED", "PROTON_ACCOUNT_REQUIRED" -> onRetryProtonAuth(connection.profileId)
                                 "AUTH_FAILED", "ACCOUNT_REQUIRED" -> onOpenAccountSettings()
                                 else -> onDismissError()
                             }

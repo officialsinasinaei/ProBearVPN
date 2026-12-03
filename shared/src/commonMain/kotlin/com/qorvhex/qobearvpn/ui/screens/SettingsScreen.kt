@@ -63,7 +63,6 @@ import com.qorvhex.qobearvpn.model.BypassRegion
 import com.qorvhex.qobearvpn.model.DnsPreset
 import com.qorvhex.qobearvpn.platform.LocalPlatformContext
 import com.qorvhex.qobearvpn.ui.components.BypassRegionSheet
-import com.qorvhex.qobearvpn.ui.components.ProtonAuthDialog
 import com.qorvhex.qobearvpn.ui.theme.DotMatrixFamily
 import com.qorvhex.qobearvpn.ui.theme.LocalNothingPalette
 import com.qorvhex.qobearvpn.ui.theme.QobearStrings
@@ -79,8 +78,6 @@ fun SettingsScreen(
     onSaveAccount: (id: String?, user: String, pass: String) -> Unit,
     onSelectAccount: (String) -> Unit,
     onRemoveAccount: (String) -> Unit,
-    onSaveProtonCredentials: (user: String, pass: String) -> Unit = { _, _ -> },
-    onRemoveProtonCredentials: () -> Unit = {},
     onSelectBypassRegion: (BypassRegion) -> Unit,
     onSetDns: (DnsPreset, String) -> Unit,
     onSetLanBypass: (Boolean) -> Unit,
@@ -96,7 +93,6 @@ fun SettingsScreen(
 
     var editingAccount by remember { mutableStateOf<Account?>(null) }
     var showAccountDialog by remember { mutableStateOf(false) }
-    var showProtonDialog by remember { mutableStateOf(false) }
     var showBypassSheet by remember { mutableStateOf(false) }
     var showCustomDnsDialog by remember { mutableStateOf(false) }
 
@@ -117,19 +113,6 @@ fun SettingsScreen(
             onConfirm = { u, p ->
                 onSaveAccount(editingAccount?.id, u, p)
                 showAccountDialog = false
-            },
-        )
-    }
-
-    if (showProtonDialog) {
-        ProtonAuthDialog(
-            initialUsername = catalog.protonUsername.orEmpty(),
-            strings = strings,
-            showSaveToggle = false,
-            onDismiss = { showProtonDialog = false },
-            onSubmit = { u, p, _ ->
-                onSaveProtonCredentials(u, p)
-                showProtonDialog = false
             },
         )
     }
@@ -245,63 +228,6 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.Add, contentDescription = null, tint = palette.nothingRed, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(text = strings.addAccount, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-        SectionHeader(strings.protonSectionTitle)
-        Surface(
-            color = palette.surfaceCard,
-            shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.dp, palette.borderHairline),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable { showProtonDialog = true }
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    tint = if (catalog.hasProtonCredentials) palette.statusConnected else palette.borderHairline,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = catalog.protonUsername ?: strings.protonNotConfiguredLabel,
-                        style = TextStyle(
-                            fontFamily = if (catalog.hasProtonCredentials) SpaceMonoFamily else VazirmatnFamily,
-                            fontSize = 13.sp,
-                            color = palette.textPrimary,
-                        ),
-                    )
-                    if (catalog.hasProtonCredentials) {
-                        Text(
-                            text = strings.protonConfiguredLabel,
-                            color = palette.statusConnected,
-                            fontSize = 11.sp,
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = { showProtonDialog = true },
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(17.dp))
-                }
-                if (catalog.hasProtonCredentials) {
-                    IconButton(
-                        onClick = onRemoveProtonCredentials,
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
                     }
                 }
             }

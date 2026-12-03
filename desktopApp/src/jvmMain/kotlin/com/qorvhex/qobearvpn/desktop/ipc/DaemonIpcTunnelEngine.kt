@@ -131,7 +131,6 @@ class DaemonIpcTunnelEngine(
                 profileId = profileId,
                 accountId = accountId,
                 error = when {
-                    profile.provider == ProfileProvider.PROTON -> "PROTON_ACCOUNT_REQUIRED"
                     ProfileRuntime.isTunnelBear(profile) -> "ACCOUNT_REQUIRED"
                     else -> "CUSTOM_AUTH_FAILED"
                 },
@@ -277,7 +276,7 @@ class DaemonIpcTunnelEngine(
         val best = ServerPolicy.fastest(catalog.profiles, System.currentTimeMillis(), allowStale = true)
             ?: catalog.profiles.firstOrNull()
             ?: return false
-        val accountId = resolveAccountId(best, catalog.activeAccountId, catalog.hasProtonCredentials) ?: return false
+        val accountId = resolveAccountId(best, catalog.activeAccountId) ?: return false
         return connect(best.id, accountId)
     }
 
@@ -323,10 +322,6 @@ class DaemonIpcTunnelEngine(
     ): Pair<String, String>? {
         return when (accountId) {
             TunnelEngine.SELF_CREDENTIAL -> profile.ownCredentials ?: ("" to "")
-            TunnelEngine.PROTON_CREDENTIAL -> {
-                val creds = transientProfileCredentials(TunnelEngine.PROTON_CREDENTIAL) ?: repo.protonCredentials()
-                creds?.let { (u, p) -> ProfileRuntime.effectiveUsername(profile, u) to p }
-            }
             TunnelEngine.CUSTOM_PROFILE_CREDENTIAL -> {
                 transientProfileCredentials(profile.id) ?: repo.profileCredentials(profile.id)
             }
@@ -462,8 +457,7 @@ class DaemonIpcTunnelEngine(
         val repo = QobearRepository.get(context, vaultStorage, this)
         if (!accountId.isNullOrBlank() &&
             accountId != TunnelEngine.SELF_CREDENTIAL &&
-            accountId != TunnelEngine.CUSTOM_PROFILE_CREDENTIAL &&
-            accountId != TunnelEngine.PROTON_CREDENTIAL
+            accountId != TunnelEngine.CUSTOM_PROFILE_CREDENTIAL
         ) {
             runCatching {
                 repo.updateAccount(accountId) {
@@ -494,8 +488,7 @@ class DaemonIpcTunnelEngine(
     private fun markAccountAuthFailed(accountId: String?, error: String) {
         if (accountId.isNullOrBlank() ||
             accountId == TunnelEngine.SELF_CREDENTIAL ||
-            accountId == TunnelEngine.CUSTOM_PROFILE_CREDENTIAL ||
-            accountId == TunnelEngine.PROTON_CREDENTIAL
+            accountId == TunnelEngine.CUSTOM_PROFILE_CREDENTIAL
         ) {
             return
         }

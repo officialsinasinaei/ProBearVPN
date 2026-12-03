@@ -324,7 +324,7 @@ fun main(args: Array<String>) {
                                 val selected = catalog.profiles.firstOrNull { it.id == catalog.selectedProfileId }
                                     ?: catalog.profiles.firstOrNull()
                                 val accountId = selected?.let {
-                                    vm.tunnelEngine.resolveAccountId(it, catalog.activeAccountId, catalog.hasProtonCredentials)
+                                    vm.tunnelEngine.resolveAccountId(it, catalog.activeAccountId)
                                 }
                                 if (selected != null && accountId != null) {
                                     vm.connectProfile(selected)

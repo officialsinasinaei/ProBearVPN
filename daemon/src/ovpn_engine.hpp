@@ -70,7 +70,7 @@ public:
     // Extracts all `remote <host> [<port>]` directives, prioritizing port 443 -> 8443 -> 7770 -> others.
     static std::vector<RemoteEndpoint> extract_remotes(const std::string& config_content);
 
-    // Appends `+b:0` to Proton OpenVPN usernames if not already present (for entry/exit circuit pinning).
+    // Returns the OpenVPN username unchanged for runtime authentication.
     static std::string normalize_username(const std::string& config_content, const std::string& username);
 
 private:

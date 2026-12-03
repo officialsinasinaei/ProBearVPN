@@ -62,7 +62,6 @@ import com.qorvhex.qobearvpn.platform.PlatformContext
 import com.qorvhex.qobearvpn.ui.components.CustomProfileAuthDialog
 import com.qorvhex.qobearvpn.ui.components.MainTab
 import com.qorvhex.qobearvpn.ui.components.NothingCapsuleNavBar
-import com.qorvhex.qobearvpn.ui.components.ProtonAuthDialog
 import com.qorvhex.qobearvpn.ui.screens.HomeScreen
 import com.qorvhex.qobearvpn.ui.screens.LogsScreen
 import com.qorvhex.qobearvpn.ui.screens.OnboardingScreen
@@ -101,9 +100,7 @@ fun QobearAppContent(
     var currentTab by rememberSaveable { mutableStateOf(MainTab.CONNECT) }
     var showingLogs by rememberSaveable { mutableStateOf(false) }
     var customAuthProfileId by rememberSaveable { mutableStateOf<String?>(null) }
-    var protonAuthProfileId by rememberSaveable { mutableStateOf<String?>(null) }
     val customAuthProfile = customAuthProfileId?.let { id -> catalog.profiles.firstOrNull { it.id == id } }
-    val protonAuthProfile = protonAuthProfileId?.let { id -> catalog.profiles.firstOrNull { it.id == id } }
 
     LaunchedEffect(banner) {
         if (!banner.isNullOrBlank()) {
@@ -188,7 +185,6 @@ fun QobearAppContent(
                                     initialDpiBypass = settings.dpiBypassEnabled,
                                     initialLanguage = settings.language,
                                     onLanguageChange = vm::setLanguage,
-                                    onSaveProtonCredentials = { user, pass -> vm.saveProtonCredentials(user, pass) },
                                     onComplete = { user, pass, region, dpiBypass, lang ->
                                         vm.completeOnboarding(user, pass, region, dpiBypass, lang)
                                     },
@@ -229,10 +225,6 @@ fun QobearAppContent(
                                     ) { tab ->
                                         fun promptAuthForProfile(profile: Profile) {
                                             when (profile.provider) {
-                                                ProfileProvider.PROTON -> {
-                                                    vm.selectProfile(profile.id)
-                                                    protonAuthProfileId = profile.id
-                                                }
                                                 ProfileProvider.CUSTOM -> {
                                                     vm.selectProfile(profile.id)
                                                     customAuthProfileId = profile.id
@@ -248,16 +240,11 @@ fun QobearAppContent(
                                             val accountId = vm.tunnelEngine.resolveAccountId(
                                                 profile = profile,
                                                 activeAccountId = catalog.activeAccountId,
-                                                hasProtonCredentials = catalog.hasProtonCredentials,
                                             )
                                             when {
                                                 accountId != null -> {
                                                     onRequestConnect(profile, accountId)
                                                     if (switchToHome) currentTab = MainTab.CONNECT
-                                                }
-                                                profile.provider == ProfileProvider.PROTON -> {
-                                                    vm.selectProfile(profile.id)
-                                                    protonAuthProfileId = profile.id
                                                 }
                                                 profile.provider == ProfileProvider.CUSTOM -> {
                                                     vm.selectProfile(profile.id)
@@ -298,7 +285,6 @@ fun QobearAppContent(
                                                         onNeedVpnPermission = { best, acc -> onRequestConnect(best, acc) },
                                                         onNeedCustomAuth = { customAuthProfileId = it.id },
                                                         onNeedTunnelBearAccount = { currentTab = MainTab.SETTINGS },
-                                                        onNeedProtonAuth = { protonAuthProfileId = it.id },
                                                     )
                                                 },
                                                 onOpenServers = { currentTab = MainTab.SERVERS },
@@ -315,16 +301,6 @@ fun QobearAppContent(
                                                     val target = catalog.profiles.firstOrNull { it.id == targetId }
                                                     if (target != null && !target.selfContained && !ProfileRuntime.isTunnelBear(target)) {
                                                         customAuthProfileId = target.id
-                                                    }
-                                                },
-                                                onRetryProtonAuth = { failedId ->
-                                                    vm.tunnelEngine.clearError()
-                                                    val targetId = failedId ?: catalog.selectedProfileId
-                                                    val target = catalog.profiles.firstOrNull {
-                                                        it.id == targetId && it.provider == ProfileProvider.PROTON
-                                                    } ?: catalog.profiles.firstOrNull { it.provider == ProfileProvider.PROTON }
-                                                    if (target != null) {
-                                                        protonAuthProfileId = target.id
                                                     }
                                                 },
                                             )
@@ -348,7 +324,6 @@ fun QobearAppContent(
                                                         },
                                                         onNeedCustomAuth = { customAuthProfileId = it.id },
                                                         onNeedTunnelBearAccount = { currentTab = MainTab.SETTINGS },
-                                                        onNeedProtonAuth = { protonAuthProfileId = it.id },
                                                     )
                                                 },
                                                 onToggleFavorite = { vm.toggleFavorite(it.id) },
@@ -374,8 +349,6 @@ fun QobearAppContent(
                                                 onSaveAccount = vm::saveAccount,
                                                 onSelectAccount = vm::selectAccount,
                                                 onRemoveAccount = vm::removeAccount,
-                                                onSaveProtonCredentials = { user, pass -> vm.saveProtonCredentials(user, pass) },
-                                                onRemoveProtonCredentials = vm::removeProtonCredentials,
                                                 onSelectBypassRegion = vm::setBypassRegion,
                                                 onSetDns = vm::setDns,
                                                 onSetLanBypass = vm::setLanBypass,
@@ -405,32 +378,6 @@ fun QobearAppContent(
                                                     customAuthProfileId = null
                                                     vm.tunnelEngine.setTransientProfileCredentials(target.id, user, pass)
                                                     onRequestConnect(target, TunnelEngine.CUSTOM_PROFILE_CREDENTIAL)
-                                                    currentTab = MainTab.CONNECT
-                                                }
-                                            },
-                                        )
-                                    }
-
-                                    protonAuthProfile?.let { target ->
-                                        ProtonAuthDialog(
-                                            initialUsername = catalog.protonUsername.orEmpty(),
-                                            strings = strings,
-                                            onDismiss = { protonAuthProfileId = null },
-                                            onSubmit = { user, pass, savePassword ->
-                                                if (savePassword) {
-                                                    vm.saveProtonCredentials(user, pass) {
-                                                        protonAuthProfileId = null
-                                                        onRequestConnect(target, TunnelEngine.PROTON_CREDENTIAL)
-                                                        currentTab = MainTab.CONNECT
-                                                    }
-                                                } else {
-                                                    protonAuthProfileId = null
-                                                    vm.tunnelEngine.setTransientProfileCredentials(
-                                                        TunnelEngine.PROTON_CREDENTIAL,
-                                                        user,
-                                                        pass,
-                                                    )
-                                                    onRequestConnect(target, TunnelEngine.PROTON_CREDENTIAL)
                                                     currentTab = MainTab.CONNECT
                                                 }
                                             },

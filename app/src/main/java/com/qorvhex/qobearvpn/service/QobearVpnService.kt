@@ -388,7 +388,7 @@ class QobearVpnService : VpnService() {
     }
 
     private fun resolveSafeAccountId(profile: Profile, activeAccountId: String?): String? =
-        OpenVpnRuntime.resolveAccountId(profile, activeAccountId, repo.data.value.hasProtonCredentials)
+        OpenVpnRuntime.resolveAccountId(profile, activeAccountId)
 
     override fun onRevoke() {
         activeSession?.userStop()
@@ -568,12 +568,10 @@ class QobearVpnService : VpnService() {
 
                 // Enforce strict credential isolation regardless of caller intent extras
                 val isTb = ProfileRuntime.isTunnelBear(profile)
-                val isProton = ProfileRuntime.isProton(profile)
-                val useSelf = profile.selfContained && !isTb && !isProton
-                val useProton = isProton && accountId == OpenVpnRuntime.PROTON_CREDENTIAL
-                val useCustom = !isTb && !isProton && !useSelf && accountId == OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL
-                if (!isTb && !useSelf && !useCustom && !useProton) {
-                    terminalError = if (isProton) "PROTON_ACCOUNT_REQUIRED" else "ACCOUNT_REQUIRED"
+                val useSelf = profile.selfContained && !isTb
+                val useCustom = !isTb && !useSelf && accountId == OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL
+                if (!isTb && !useSelf && !useCustom) {
+                    terminalError = "ACCOUNT_REQUIRED"
                     return
                 }
                 val customCreds = if (useCustom) {
@@ -588,18 +586,8 @@ class QobearVpnService : VpnService() {
                     terminalError = "CUSTOM_AUTH_FAILED"
                     return
                 }
-                val protonCreds = if (useProton) {
-                    OpenVpnRuntime.transientProfileCredentials(OpenVpnRuntime.PROTON_CREDENTIAL)
-                        ?: repo.protonCredentials()
-                } else {
-                    null
-                }
-                if (useProton && protonCreds == null) {
-                    terminalError = "PROTON_ACCOUNT_REQUIRED"
-                    return
-                }
-                val account = if (useSelf || useCustom || useProton) null else catalog.accounts.firstOrNull { it.id == accountId }
-                if (!useSelf && !useCustom && !useProton && account == null) {
+                val account = if (useSelf || useCustom) null else catalog.accounts.firstOrNull { it.id == accountId }
+                if (!useSelf && !useCustom && account == null) {
                     terminalError = "ACCOUNT_REQUIRED"
                     return
                 }
@@ -612,7 +600,6 @@ class QobearVpnService : VpnService() {
                 val (rawUsername, password) = when {
                     useSelf -> own?.first.orEmpty() to own?.second.orEmpty()
                     useCustom -> customCreds!!
-                    useProton -> protonCreds!!
                     else -> account!!.username to repo.password(accountId)
                 }
                 val username = ProfileRuntime.effectiveUsername(profile, rawUsername)
@@ -695,17 +682,11 @@ class QobearVpnService : VpnService() {
                 ConnectionLogStore.append(TAG, "Starting OpenVPN 3 session (${bypassRegion.id})")
                 val err = OpenVpnNative.run(handle, effectiveConfig, username, password, this)
                 if (err == "CREDENTIALS_REJECTED") {
-                    when (accountId) {
-                        OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL -> {
-                            terminalError = "CUSTOM_AUTH_FAILED"
-                            OpenVpnRuntime.clearTransientProfileCredentials(profileId)
-                            runCatching { repo.clearProfileCredentials(profileId) }.onFailure {
-                                ConnectionLogStore.append(TAG, "Failed clearing rejected custom creds: ${it.message}", isError = true)
-                            }
-                        }
-                        OpenVpnRuntime.PROTON_CREDENTIAL -> {
-                            terminalError = "PROTON_AUTH_FAILED"
-                            OpenVpnRuntime.clearTransientProfileCredentials(OpenVpnRuntime.PROTON_CREDENTIAL)
+                    if (accountId == OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL) {
+                        terminalError = "CUSTOM_AUTH_FAILED"
+                        OpenVpnRuntime.clearTransientProfileCredentials(profileId)
+                        runCatching { repo.clearProfileCredentials(profileId) }.onFailure {
+                            ConnectionLogStore.append(TAG, "Failed clearing rejected custom creds: ${it.message}", isError = true)
                         }
                     }
                 }
@@ -939,10 +920,6 @@ class QobearVpnService : VpnService() {
                     }
                     OpenVpnRuntime.SELF_CREDENTIAL -> {
                         terminalError = "CUSTOM_AUTH_FAILED"
-                    }
-                    OpenVpnRuntime.PROTON_CREDENTIAL -> {
-                        terminalError = "PROTON_AUTH_FAILED"
-                        OpenVpnRuntime.clearTransientProfileCredentials(OpenVpnRuntime.PROTON_CREDENTIAL)
                     }
                     else -> {
                         terminalError = "AUTH_FAILED"
@@ -1229,8 +1206,6 @@ class QobearVpnService : VpnService() {
         private const val MAX_AUTO_RECONNECT_ATTEMPTS = 5
         private val FATAL_ERRORS = setOf(
             "AUTH_FAILED",
-            "PROTON_AUTH_FAILED",
-            "PROTON_ACCOUNT_REQUIRED",
             "CUSTOM_AUTH_FAILED",
             "ACCOUNT_REQUIRED",
             "CERT_VERIFY_FAIL",

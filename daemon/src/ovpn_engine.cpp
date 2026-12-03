@@ -320,14 +320,7 @@ std::vector<RemoteEndpoint> OvpnEngine::extract_remotes(const std::string& confi
     return out;
 }
 
-std::string OvpnEngine::normalize_username(const std::string& config_content, const std::string& username) {
-    if (username.empty()) return username;
-    const bool is_proton = config_content.find("<tls-crypt>") != std::string::npos &&
-                           (config_content.find("Proton") != std::string::npos ||
-                            config_content.find("protonvpn") != std::string::npos);
-    if (is_proton && username.find("+b:") == std::string::npos) {
-        return username + "+b:0";
-    }
+std::string OvpnEngine::normalize_username(const std::string& /*config_content*/, const std::string& username) {
     return username;
 }
 

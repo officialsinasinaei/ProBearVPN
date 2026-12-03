@@ -93,19 +93,12 @@ object CountryGeoMapper {
     fun resolve(profile: Profile): CountryPlace {
         val host = profile.remotes.firstOrNull()?.host?.lowercase().orEmpty()
         val hostPrefix = host.substringBefore('.')
-        val protonPrefix = if (profile.provider == ProfileProvider.PROTON) {
-            profile.name.substringBefore('-').lowercase()
-        } else {
-            null
-        }
-        val isoFromHost = protonPrefix?.let { HOST_ALIASES[it] ?: it.takeIf { c -> c.length == 2 }?.uppercase() }
-            ?: HOST_ALIASES[hostPrefix]
+        val isoFromHost = HOST_ALIASES[hostPrefix]
             ?: hostPrefix.takeIf { it.length == 2 }?.uppercase()
 
         val cleanedName = profile.name
             .replace(Regex("(?i)^tunnelbear[-_\\s]*"), "")
             .replace(Regex("(?i)[-_\\s]*tcp[-_\\s]*connect[-_\\s]*fix$"), "")
-            .replace(Regex("(?i)\\.protonvpn\\.(tcp|udp)$"), "")
             .replace('-', ' ')
             .replace('_', ' ')
             .trim()

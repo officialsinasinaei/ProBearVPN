@@ -67,7 +67,7 @@ import com.qorvhex.qobearvpn.ui.theme.QobearStrings
 import com.qorvhex.qobearvpn.ui.theme.SpaceMonoFamily
 import com.qorvhex.qobearvpn.ui.theme.VazirmatnFamily
 
-private enum class ServerFilter { ALL, TUNNELBEAR, PROTON, FAVORITES, REACHABLE, CUSTOM }
+private enum class ServerFilter { ALL, TUNNELBEAR, FAVORITES, REACHABLE, CUSTOM }
 
 @Immutable
 private data class ServerRowUi(
@@ -132,7 +132,6 @@ fun ServersScreen(
             val matchesFilter = when (filter) {
                 ServerFilter.ALL -> true
                 ServerFilter.TUNNELBEAR -> row.profile.provider == ProfileProvider.TUNNELBEAR
-                ServerFilter.PROTON -> row.profile.provider == ProfileProvider.PROTON
                 ServerFilter.FAVORITES -> row.profile.favorite
                 ServerFilter.REACHABLE -> row.profile.probe?.isReachable == true
                 ServerFilter.CUSTOM -> row.profile.isCustom
@@ -315,11 +314,6 @@ fun ServersScreen(
                 onClick = { filter = ServerFilter.TUNNELBEAR },
             )
             FilterChipCapsule(
-                label = strings.filterProton,
-                selected = filter == ServerFilter.PROTON,
-                onClick = { filter = ServerFilter.PROTON },
-            )
-            FilterChipCapsule(
                 label = strings.filterFav,
                 selected = filter == ServerFilter.FAVORITES,
                 onClick = { filter = ServerFilter.FAVORITES },
@@ -493,11 +487,9 @@ private fun ServerRowCard(
                     )
                     val badgeText = when (profile.provider) {
                         ProfileProvider.TUNNELBEAR -> strings.providerBadgeTb
-                        ProfileProvider.PROTON -> strings.providerBadgeProton
                         ProfileProvider.CUSTOM -> strings.providerBadgeCustom
                     }
                     val badgeTint = when (profile.provider) {
-                        ProfileProvider.PROTON -> palette.statusConnected
                         ProfileProvider.TUNNELBEAR -> palette.textSecondary
                         ProfileProvider.CUSTOM -> palette.nothingRed
                     }
@@ -536,14 +528,8 @@ private fun ServerRowCard(
                     probe != null -> palette.nothingRed
                     else -> palette.textSecondary
                 }
-                val secondaryText = if (profile.provider == ProfileProvider.PROTON) {
-                    val nodeLabel = profile.name.replace(Regex("(?i)\\.protonvpn\\.(tcp|udp)$"), "")
-                    "\u2066$nodeLabel\u2069 · $statusText"
-                } else {
-                    statusText
-                }
                 Text(
-                    text = secondaryText,
+                    text = statusText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(

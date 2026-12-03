@@ -8,23 +8,12 @@ import kotlinx.coroutines.flow.StateFlow
 interface TunnelEngine {
     val connection: StateFlow<OpenVpnConnection>
 
-    fun resolveAccountId(profile: Profile, activeAccountId: String?): String? =
-        resolveAccountId(profile, activeAccountId, hasProtonCredentials = false)
-
     fun resolveAccountId(
         profile: Profile,
         activeAccountId: String?,
-        hasProtonCredentials: Boolean,
     ): String? {
         val isTb = ProfileRuntime.isTunnelBear(profile)
         return when {
-            profile.provider == com.qorvhex.qobearvpn.model.ProfileProvider.PROTON -> {
-                if (hasProtonCredentials || hasTransientProfileCredentials(PROTON_CREDENTIAL)) {
-                    PROTON_CREDENTIAL
-                } else {
-                    null
-                }
-            }
             profile.selfContained && !isTb -> SELF_CREDENTIAL
             !isTb -> {
                 if (profile.hasSavedCredentials || hasTransientProfileCredentials(profile.id)) {
@@ -50,7 +39,6 @@ interface TunnelEngine {
     companion object {
         const val SELF_CREDENTIAL = "@profile"
         const val CUSTOM_PROFILE_CREDENTIAL = "@custom"
-        const val PROTON_CREDENTIAL = "@proton"
     }
 }
 

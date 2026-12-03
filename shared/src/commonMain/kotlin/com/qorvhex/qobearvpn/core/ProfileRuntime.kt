@@ -12,26 +12,14 @@ object ProfileRuntime {
             profile.remotes.isNotEmpty() &&
             profile.remotes.all { it.host.endsWith(".lazerpenguin.com", ignoreCase = true) }
 
-    fun isProton(profile: Profile): Boolean =
-        profile.provider == ProfileProvider.PROTON
-
     fun supportsTcpRelay(profile: Profile): Boolean =
         isTunnelBear(profile) ||
             profile.remotes.firstOrNull()?.protocol?.startsWith("tcp", ignoreCase = true) == true
 
     /**
-     * Proton Free `.ovpn` configs require `<username>+b:0` so traffic exits through the selected node.
+     * Trims the OpenVPN username for runtime authentication.
      */
-    fun effectiveUsername(profile: Profile, rawUsername: String): String {
-        val trimmed = rawUsername.trim()
-        if (profile.provider == ProfileProvider.PROTON &&
-            trimmed.isNotEmpty() &&
-            !trimmed.contains("+b:", ignoreCase = true)
-        ) {
-            return "$trimmed+b:0"
-        }
-        return trimmed
-    }
+    fun effectiveUsername(profile: Profile, rawUsername: String): String = rawUsername.trim()
 
     /**
      * Orders remotes preferring HTTPS port 443 first, then 8443, then remaining ports for DPI bypass.

@@ -29,7 +29,6 @@ object OpenVpnRuntime {
 
     const val SELF_CREDENTIAL = TunnelEngine.SELF_CREDENTIAL
     const val CUSTOM_PROFILE_CREDENTIAL = TunnelEngine.CUSTOM_PROFILE_CREDENTIAL
-    const val PROTON_CREDENTIAL = TunnelEngine.PROTON_CREDENTIAL
 
     private val transientCredentials = ConcurrentHashMap<String, Pair<String, String>>()
 
@@ -43,9 +42,8 @@ object OpenVpnRuntime {
                 override fun resolveAccountId(
                     profile: Profile,
                     activeAccountId: String?,
-                    hasProtonCredentials: Boolean,
                 ): String? =
-                    this@OpenVpnRuntime.resolveAccountId(profile, activeAccountId, hasProtonCredentials)
+                    this@OpenVpnRuntime.resolveAccountId(profile, activeAccountId)
 
                 override fun setTransientProfileCredentials(profileId: String, username: String, password: String) =
                     this@OpenVpnRuntime.setTransientProfileCredentials(profileId, username, password)
@@ -98,17 +96,9 @@ object OpenVpnRuntime {
     fun resolveAccountId(
         profile: Profile,
         activeAccountId: String?,
-        hasProtonCredentials: Boolean = false,
     ): String? {
         val isTb = ProfileRuntime.isTunnelBear(profile)
         return when {
-            profile.provider == com.qorvhex.qobearvpn.model.ProfileProvider.PROTON -> {
-                if (hasProtonCredentials || hasTransientProfileCredentials(PROTON_CREDENTIAL)) {
-                    PROTON_CREDENTIAL
-                } else {
-                    null
-                }
-            }
             profile.selfContained && !isTb -> SELF_CREDENTIAL
             !isTb -> {
                 if (profile.hasSavedCredentials || hasTransientProfileCredentials(profile.id)) {

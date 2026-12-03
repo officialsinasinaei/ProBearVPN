@@ -2,7 +2,7 @@ package com.qorvhex.qobearvpn.model
 
 enum class AuthState { UNKNOWN, ACCEPTED, FAILED }
 
-enum class ProfileProvider { TUNNELBEAR, PROTON, CUSTOM }
+enum class ProfileProvider { TUNNELBEAR, CUSTOM }
 
 data class Account(
     val id: String,

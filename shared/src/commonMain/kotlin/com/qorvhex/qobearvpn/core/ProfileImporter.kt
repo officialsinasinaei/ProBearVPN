@@ -171,16 +171,12 @@ object ProfileImporter {
 
         val id = sha256Hex(config.encodeToByteArray())
 
-        val cleanName = if (provider == ProfileProvider.PROTON) {
-            formatProtonServerName(name)
-        } else {
-            name
-                .removeSuffix(".txt")
-                .removeSuffix(".ovpn")
-                .removeSuffix("-TCP-connect-fix")
-                .removeSuffix("-connect-fix")
-                .take(120)
-        }
+        val cleanName = name
+            .removeSuffix(".txt")
+            .removeSuffix(".ovpn")
+            .removeSuffix("-TCP-connect-fix")
+            .removeSuffix("-connect-fix")
+            .take(120)
 
         return Profile(
             id = id,
@@ -191,18 +187,6 @@ object ProfileImporter {
             isCustom = isCustom,
             provider = provider,
         )
-    }
-
-    fun formatProtonServerName(rawName: String): String {
-        val stripped = rawName
-            .removeSuffix(".txt")
-            .removeSuffix(".ovpn")
-            .replace(Regex("(?i)\\.protonvpn\\.(tcp|udp)$"), "")
-            .trim()
-        return stripped
-            .replace(Regex("(?i)-free-"), "-FREE#")
-            .uppercase()
-            .take(120)
     }
 
     private fun validateSecurityPolicy(key: String, parts: List<String>) {

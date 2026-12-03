@@ -68,7 +68,6 @@ import com.qorvhex.qobearvpn.model.BypassRegion
 import com.qorvhex.qobearvpn.platform.LocalPlatformContext
 import com.qorvhex.qobearvpn.platform.PlatformContext
 import com.qorvhex.qobearvpn.platform.currentTimeMillis
-import com.qorvhex.qobearvpn.ui.components.ProtonAuthDialog
 import com.qorvhex.qobearvpn.ui.theme.DotMatrixFamily
 import com.qorvhex.qobearvpn.ui.theme.LocalNothingPalette
 import com.qorvhex.qobearvpn.ui.theme.QobearStrings
@@ -80,7 +79,6 @@ fun OnboardingScreen(
     initialDpiBypass: Boolean,
     initialLanguage: AppLanguage,
     onLanguageChange: (AppLanguage) -> Unit,
-    onSaveProtonCredentials: (username: String, password: String) -> Unit = { _, _ -> },
     onComplete: (username: String, password: String, region: BypassRegion, dpiBypassEnabled: Boolean, language: AppLanguage) -> Unit,
 ) {
     val palette = LocalNothingPalette.current
@@ -95,22 +93,6 @@ fun OnboardingScreen(
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
-    var showProtonDialog by remember { mutableStateOf(false) }
-    var protonSavedUser by rememberSaveable { mutableStateOf<String?>(null) }
-
-    if (showProtonDialog) {
-        ProtonAuthDialog(
-            initialUsername = protonSavedUser.orEmpty(),
-            strings = strings,
-            showSaveToggle = false,
-            onDismiss = { showProtonDialog = false },
-            onSubmit = { u, p, _ ->
-                onSaveProtonCredentials(u, p)
-                protonSavedUser = u
-                showProtonDialog = false
-            },
-        )
-    }
 
     Column(
         modifier = Modifier
@@ -466,29 +448,6 @@ fun OnboardingScreen(
                             }
                         }
                     }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    OutlinedButton(
-                        onClick = { showProtonDialog = true },
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (protonSavedUser != null) palette.statusConnected else palette.borderHairline,
-                        ),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = if (protonSavedUser != null) {
-                                "${strings.protonSectionTitle}: $protonSavedUser"
-                            } else {
-                                strings.protonSectionTitle
-                            },
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
                 }
             }
         }
@@ -540,7 +499,6 @@ fun OnboardingScreen(
                     onClick = {
                         val now = currentTimeMillis()
                         if (now - lastSubmitMs < 1_200L) return@Button
-                        val hasProton = protonSavedUser != null
                         when {
                             !hasUser && !hasPass -> {
                                 lastSubmitMs = now
@@ -551,10 +509,6 @@ fun OnboardingScreen(
                                 onComplete(trimmedUser, password, selectedRegion, dpiBypassEnabled, initialLanguage)
                             }
                             hasUser && hasPass -> validationError = strings.credentialValidationError
-                            hasProton && !hasUser && !hasPass -> {
-                                lastSubmitMs = now
-                                onComplete("", "", selectedRegion, dpiBypassEnabled, initialLanguage)
-                            }
                             else -> validationError = strings.credentialHalfFilledError
                         }
                     },

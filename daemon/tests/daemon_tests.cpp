@@ -260,32 +260,18 @@ void test_ipc_and_ovpn_eval() {
     std::cout << "[PASS] test_ipc_and_ovpn_eval\n";
 }
 
-void test_proton_profile() {
-    namespace fs = std::filesystem;
-    fs::path proton = fs::current_path() / "app" / "src" / "main" / "assets" / "proton_profiles" /
-                      "nl-free-79.protonvpn.tcp.ovpn";
-    CHECK(fs::exists(proton));
+void test_normalize_username_preserves_input() {
+    const std::string sample_config =
+        "client\n"
+        "dev tun\n"
+        "<tls-crypt>\n"
+        "dummy\n"
+        "</tls-crypt>\n";
 
-    std::ifstream f(proton);
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    std::string content = ss.str();
+    CHECK(qobear::OvpnEngine::normalize_username(sample_config, "plain_user") == "plain_user");
+    CHECK(qobear::OvpnEngine::normalize_username(sample_config, "") == "");
 
-    std::string host, proto, err;
-    int port = 0;
-    CHECK(qobear::OvpnEngine::eval_config_only(content, host, port, proto, err));
-    CHECK(proto.find("tcp") != std::string::npos);
-
-    auto remotes = qobear::OvpnEngine::extract_remotes(content);
-    CHECK(remotes.size() == 3);
-    CHECK(remotes[0].host == "185.177.124.84" && remotes[0].port == 443);
-    CHECK(remotes[1].host == "185.177.124.84" && remotes[1].port == 8443);
-    CHECK(remotes[2].host == "185.177.124.84" && remotes[2].port == 7770);
-
-    CHECK(qobear::OvpnEngine::normalize_username(content, "PLR4Uti9OBpvMAaN") == "PLR4Uti9OBpvMAaN+b:0");
-    CHECK(qobear::OvpnEngine::normalize_username(content, "PLR4Uti9OBpvMAaN+b:0+f1") == "PLR4Uti9OBpvMAaN+b:0+f1");
-
-    std::cout << "[PASS] test_proton_profile (eval_config + 443 -> 8443 -> 7770 priority + +b:0 username)\n";
+    std::cout << "[PASS] test_normalize_username_preserves_input\n";
 }
 
 }  // namespace
@@ -299,7 +285,7 @@ int main() {
         test_geo_bypass();
         test_split_relay();
         test_ipc_and_ovpn_eval();
-        test_proton_profile();
+        test_normalize_username_preserves_input();
     } catch (const std::exception& e) {
         std::cerr << "TEST EXCEPTION: " << e.what() << std::endl;
         return 1;

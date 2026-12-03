@@ -134,50 +134,6 @@ class QobearViewModel(
         }
     }
 
-    fun saveProtonCredentials(
-        username: String,
-        password: String,
-        onSaved: () -> Unit = {},
-    ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val saved = try {
-                repo.saveProtonCredentials(username, password)
-                val err = tunnelEngine.connection.value.error
-                if (err == "PROTON_AUTH_FAILED" || err == "PROTON_ACCOUNT_REQUIRED") {
-                    tunnelEngine.clearError()
-                }
-                true
-            } catch (e: Exception) {
-                ConnectionLogStore.append("Vault", "Save Proton creds failed: ${e.message}", isError = true)
-                _bannerMessage.value = "SAVE_FAILED"
-                false
-            }
-            if (saved) {
-                withContext(Dispatchers.Main) {
-                    onSaved()
-                }
-            }
-        }
-    }
-
-    fun removeProtonCredentials() {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val conn = tunnelEngine.connection.value
-                if (conn.active && conn.accountId == TunnelEngine.PROTON_CREDENTIAL) {
-                    tunnelEngine.disconnect()
-                } else if (!conn.active && conn.accountId == TunnelEngine.PROTON_CREDENTIAL && conn.error != null) {
-                    tunnelEngine.clearError()
-                }
-                tunnelEngine.clearTransientProfileCredentials(TunnelEngine.PROTON_CREDENTIAL)
-                repo.clearProtonCredentials()
-            } catch (e: Exception) {
-                ConnectionLogStore.append("Vault", "Remove Proton creds failed: ${e.message}", isError = true)
-                _bannerMessage.value = "SAVE_FAILED"
-            }
-        }
-    }
-
     fun saveAccount(id: String?, username: String, password: String) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -316,14 +272,12 @@ class QobearViewModel(
         tunnelEngine.resolveAccountId(
             profile = profile,
             activeAccountId = catalog.value.activeAccountId,
-            hasProtonCredentials = catalog.value.hasProtonCredentials,
         ) != null
 
     fun pingSingle(profile: Profile, onNeedAuth: ((Profile) -> Unit)? = null) {
         if (!hasCredentialsFor(profile)) {
             _bannerMessage.value = when (profile.provider) {
                 ProfileProvider.TUNNELBEAR -> "ACCOUNT_REQUIRED"
-                ProfileProvider.PROTON -> "PROTON_ACCOUNT_REQUIRED"
                 ProfileProvider.CUSTOM -> "CUSTOM_AUTH_FAILED"
             }
             onNeedAuth?.invoke(profile)
@@ -362,7 +316,6 @@ class QobearViewModel(
             val firstUnauth = scoped.first()
             _bannerMessage.value = when (firstUnauth.provider) {
                 ProfileProvider.TUNNELBEAR -> "ACCOUNT_REQUIRED"
-                ProfileProvider.PROTON -> "PROTON_ACCOUNT_REQUIRED"
                 ProfileProvider.CUSTOM -> "CUSTOM_AUTH_FAILED"
             }
             onNeedAuth?.invoke(firstUnauth)
@@ -415,10 +368,9 @@ class QobearViewModel(
         cancelProbes()
         val data = catalog.value
         val liveProfile = data.profiles.firstOrNull { it.id == profile.id } ?: profile
-        val accountId = tunnelEngine.resolveAccountId(liveProfile, data.activeAccountId, data.hasProtonCredentials) ?: run {
+        val accountId = tunnelEngine.resolveAccountId(liveProfile, data.activeAccountId) ?: run {
             _bannerMessage.value = when (liveProfile.provider) {
                 ProfileProvider.TUNNELBEAR -> "ACCOUNT_REQUIRED"
-                ProfileProvider.PROTON -> "PROTON_ACCOUNT_REQUIRED"
                 ProfileProvider.CUSTOM -> "CUSTOM_AUTH_FAILED"
             }
             return
@@ -438,7 +390,6 @@ class QobearViewModel(
         onNeedVpnPermission: (Profile, String) -> Unit,
         onNeedCustomAuth: (Profile) -> Unit = {},
         onNeedTunnelBearAccount: () -> Unit = {},
-        onNeedProtonAuth: (Profile) -> Unit = {},
     ) {
         if (autoPickJob?.isActive == true) {
             cancelProbes()
@@ -448,19 +399,12 @@ class QobearViewModel(
         val candidatePool = data.profiles.filter { p ->
             when (p.provider) {
                 ProfileProvider.TUNNELBEAR -> data.activeAccountId != null
-                ProfileProvider.PROTON -> data.hasProtonCredentials || tunnelEngine.hasTransientProfileCredentials(TunnelEngine.PROTON_CREDENTIAL)
                 ProfileProvider.CUSTOM -> true
             }
         }
         if (candidatePool.isEmpty()) {
-            val firstProton = data.profiles.firstOrNull { it.provider == ProfileProvider.PROTON }
-            if (firstProton != null) {
-                _bannerMessage.value = "PROTON_ACCOUNT_REQUIRED"
-                onNeedProtonAuth(firstProton)
-            } else {
-                _bannerMessage.value = if (data.profiles.isEmpty()) "NO_PROFILES" else "ACCOUNT_REQUIRED"
-                if (data.profiles.isNotEmpty()) onNeedTunnelBearAccount()
-            }
+            _bannerMessage.value = if (data.profiles.isEmpty()) "NO_PROFILES" else "ACCOUNT_REQUIRED"
+            if (data.profiles.isNotEmpty()) onNeedTunnelBearAccount()
             return
         }
         val now = currentTimeMillis()
@@ -469,11 +413,9 @@ class QobearViewModel(
             dispatchResolvedProfile(
                 freshBest,
                 data.activeAccountId,
-                data.hasProtonCredentials,
                 onNeedVpnPermission,
                 onNeedCustomAuth,
                 onNeedTunnelBearAccount,
-                onNeedProtonAuth,
             )
             return
         }
@@ -505,7 +447,6 @@ class QobearViewModel(
                 val probePool = liveProfiles.filter { p ->
                     when (p.provider) {
                         ProfileProvider.TUNNELBEAR -> catalog.value.activeAccountId != null
-                        ProfileProvider.PROTON -> catalog.value.hasProtonCredentials || tunnelEngine.hasTransientProfileCredentials(TunnelEngine.PROTON_CREDENTIAL)
                         ProfileProvider.CUSTOM -> true
                     }
                 }
@@ -517,11 +458,9 @@ class QobearViewModel(
                     dispatchResolvedProfile(
                         chosen,
                         catalog.value.activeAccountId,
-                        catalog.value.hasProtonCredentials,
                         onNeedVpnPermission,
                         onNeedCustomAuth,
                         onNeedTunnelBearAccount,
-                        onNeedProtonAuth,
                     )
                 } else {
                     _bannerMessage.value = "AUTO_PROBE_FAILED"
@@ -545,7 +484,7 @@ class QobearViewModel(
         val out = LinkedHashMap<String, Profile>(limit)
         pool.filter { it.favorite }.forEach { if (out.size < limit) out[it.id] = it }
 
-        // Round-robin across (provider, country) buckets so Proton/TunnelBear/Custom and all countries get sampled
+        // Round-robin across (provider, country) buckets so TunnelBear/Custom and all countries get sampled
         val buckets = pool.groupBy { p ->
             val iso = CountryGeoMapper.resolve(p).isoCode ?: p.name
             p.provider to iso
@@ -569,17 +508,14 @@ class QobearViewModel(
     private fun dispatchResolvedProfile(
         profile: Profile,
         activeAccountId: String?,
-        hasProtonCredentials: Boolean,
         onNeedVpnPermission: (Profile, String) -> Unit,
         onNeedCustomAuth: (Profile) -> Unit,
         onNeedTunnelBearAccount: () -> Unit,
-        onNeedProtonAuth: (Profile) -> Unit,
     ) {
         selectProfile(profile.id)
-        val resolvedAccount = tunnelEngine.resolveAccountId(profile, activeAccountId, hasProtonCredentials)
+        val resolvedAccount = tunnelEngine.resolveAccountId(profile, activeAccountId)
         when {
             resolvedAccount != null -> onNeedVpnPermission(profile, resolvedAccount)
-            profile.provider == ProfileProvider.PROTON -> onNeedProtonAuth(profile)
             profile.provider == ProfileProvider.CUSTOM -> onNeedCustomAuth(profile)
             else -> {
                 _bannerMessage.value = "ACCOUNT_REQUIRED"

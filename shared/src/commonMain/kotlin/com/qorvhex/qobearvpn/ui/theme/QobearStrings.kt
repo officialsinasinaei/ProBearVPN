@@ -115,12 +115,10 @@ class QobearStrings(val fa: Boolean) {
     val searchServersHint = if (fa) "جستجوی کشور..." else "Search country..."
     val filterAll = if (fa) "همه" else "All"
     val filterTunnelBear = if (fa) "تانل‌بر" else "TunnelBear"
-    val filterProton = if (fa) "پروتون رایگان" else "Proton Free"
     val filterFav = if (fa) "برگزیده‌ها" else "Favorites"
     val filterReachable = if (fa) "سالم‌ها" else "Reachable"
     val filterCustom = if (fa) "شخصی" else "Custom"
     val providerBadgeTb = "TB"
-    val providerBadgeProton = "PROTON"
     val providerBadgeCustom = if (fa) "شخصی" else "CUSTOM"
     val sortPing = if (fa) "بر اساس پینگ" else "Fastest"
     val pingSingleHint = if (fa) "پینگ تکی" else "Ping"
@@ -234,16 +232,6 @@ class QobearStrings(val fa: Boolean) {
     fun errorMessage(code: String?): String = when {
         code == null -> ""
         code == "AUTH_FAILED" -> if (fa) "نام کاربری یا رمز عبور TunnelBear نادرست است." else "TunnelBear authentication failed."
-        code == "PROTON_AUTH_FAILED" -> if (fa) {
-            "احراز هویت پروتون ناموفق بود. نام کاربری/رمز OpenVPN را بررسی کنید (توجه: پلن رایگان پروتون فقط ۱ اتصال همزمان مجاز می‌داند)."
-        } else {
-            "Proton auth failed. Check OpenVPN credentials (note: Proton Free allows only 1 concurrent connection)."
-        }
-        code == "PROTON_ACCOUNT_REQUIRED" -> if (fa) {
-            "لطفاً ابتدا نام کاربری و رمز عبور OpenVPN/IKEv2 پروتون را وارد کنید."
-        } else {
-            "Please enter your Proton OpenVPN/IKEv2 credentials first."
-        }
         code == "CUSTOM_AUTH_FAILED" -> if (fa) "نام کاربری یا رمز عبور سرور شخصی نادرست است." else "Custom server authentication failed."
         code == "ACCOUNT_REQUIRED" -> if (fa) "لطفاً ابتدا نام کاربری و رمز عبور TunnelBear را وارد کنید." else "Please configure your TunnelBear credentials first."
         code == "CONNECT_DEADLINE" || code == "CONNECTION_TIMEOUT" || code.contains("CONNECTION_TIMEOUT", ignoreCase = true) -> if (fa) {
@@ -307,19 +295,4 @@ class QobearStrings(val fa: Boolean) {
     companion object {
         fun of(lang: AppLanguage) = QobearStrings(lang == AppLanguage.FA)
     }
-
-    // Proton VPN OpenVPN / IKEv2 credentials
-    val protonCredsTitle = if (fa) "اطلاعات OpenVPN پروتون (Proton VPN)" else "Proton OpenVPN / IKEv2 Credentials"
-    val protonCredsSub = if (fa) {
-        "سرورهای پروتون به نام کاربری و رمز عبور اختصاصی OpenVPN / IKEv2 نیاز دارند (نه ایمیل و رمز پروتون میل). پسوند +b:0 خودکار اضافه می‌شود و پلن رایگان محدود به ۱ دستگاه همزمان است."
-    } else {
-        "Proton servers require your dedicated OpenVPN / IKEv2 username & password (NOT your Proton Mail login). The +b:0 exit suffix is applied automatically; Proton Free is limited to 1 concurrent device."
-    }
-    val protonUsernameLabel = if (fa) "نام کاربری OpenVPN پروتون" else "Proton OpenVPN Username"
-    val protonOpenAccountPage = if (fa) "دریافت اطلاعات از account.protonvpn.com" else "Get credentials at account.protonvpn.com"
-    val protonSavePasswordLabel = if (fa) "ذخیره رمز در حافظه امن" else "Save credentials in secure vault"
-    val protonConnectAction = if (fa) "ذخیره و اتصال" else "Save & Connect"
-    val protonSectionTitle = if (fa) "اکانت Proton VPN (رایگان)" else "Proton VPN Free (OpenVPN)"
-    val protonConfiguredLabel = if (fa) "متصل به OpenVPN پروتون" else "OpenVPN credentials saved"
-    val protonNotConfiguredLabel = if (fa) "تنظیم نشده · برای سرورهای رایگان پروتون" else "Not configured · Required for Proton Free"
 }

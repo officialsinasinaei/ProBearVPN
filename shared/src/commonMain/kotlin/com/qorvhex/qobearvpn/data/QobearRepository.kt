@@ -40,11 +40,8 @@ data class QobearCatalog(
     val profiles: List<Profile> = emptyList(),
     val activeAccountId: String? = null,
     val selectedProfileId: String? = null,
-    val protonUsername: String? = null,
     val storageError: Boolean = false,
-) {
-    val hasProtonCredentials: Boolean get() = !protonUsername.isNullOrBlank()
-}
+)
 
 class QobearRepository private constructor(
     private val context: PlatformContext,
@@ -61,8 +58,8 @@ class QobearRepository private constructor(
 
     private fun loadCatalog() = withPlatformLock(lock) {
         try {
+            runCatching { vault.remove("proton_openvpn_creds") }
             val bundled = loadBundledProfiles()
-            val protonUser = readProtonCredentialsInternal()?.first
             val storedRaw = vault.read(VAULT_CATALOG)
             if (storedRaw != null) {
                 val decoded = decode(Json.parseToJsonElement(storedRaw).jsonObject)
@@ -78,7 +75,6 @@ class QobearRepository private constructor(
                     profiles = merged,
                     selectedProfileId = decoded.selectedProfileId?.takeIf { id -> merged.any { it.id == id } }
                         ?: merged.firstOrNull()?.id,
-                    protonUsername = protonUser,
                     storageError = false,
                 )
                 mutable.value = next
@@ -86,7 +82,6 @@ class QobearRepository private constructor(
                 val initial = QobearCatalog(
                     profiles = bundled,
                     selectedProfileId = bundled.firstOrNull()?.id,
-                    protonUsername = protonUser,
                 )
                 save(initial)
             }
@@ -108,9 +103,6 @@ class QobearRepository private constructor(
         }
         runCatching { vault.removeMatchingPrefix("cred_") }.onFailure {
             ConnectionLogStore.append("Vault", "Failed clearing account creds during reset: ${it.message}", isError = true)
-        }
-        runCatching { vault.remove(VAULT_PROTON_CREDS) }.onFailure {
-            ConnectionLogStore.append("Vault", "Failed clearing Proton creds during reset: ${it.message}", isError = true)
         }
         tunnelEngine?.clearAllTransientProfileCredentials()
         val bundled = loadBundledProfiles()
@@ -135,18 +127,7 @@ class QobearRepository private constructor(
                 ConnectionLogStore.append("Profiles", "Failed loading bundled $fileName: ${err.message}", isError = true)
             }.getOrNull()
         }
-        val protonNames = context.listAssetFiles("proton_profiles")
-            .filter { it.endsWith(".ovpn", ignoreCase = true) }
-            .sorted()
-        val protonProfiles = protonNames.mapNotNull { fileName ->
-            runCatching {
-                val text = context.readAssetText("proton_profiles/$fileName") ?: error("Missing asset $fileName")
-                ProfileImporter.parse(fileName, text, isCustom = false, provider = ProfileProvider.PROTON)
-            }.onFailure { err ->
-                ConnectionLogStore.append("Profiles", "Failed loading Proton $fileName: ${err.message}", isError = true)
-            }.getOrNull()
-        }
-        return (tbProfiles + protonProfiles).filter {
+        return tbProfiles.filter {
             CountryGeoMapper.resolve(it).isoCode !in EXCLUDED_COUNTRY_ISOS
         }
     }
@@ -304,61 +285,6 @@ class QobearRepository private constructor(
         clearProfileHasSavedFlag(profileId)
     }
 
-    fun saveProtonCredentials(username: String, password: String) = withPlatformLock(lock) {
-        check(!mutable.value.storageError)
-        val trimmedUser = username.trim()
-        require(trimmedUser.isNotBlank() && trimmedUser.length <= 320)
-        require(password.isNotEmpty() && password.length <= 4096)
-        require('\u0000' !in trimmedUser && '\n' !in trimmedUser && '\r' !in trimmedUser)
-        require('\u0000' !in password)
-
-        val payload = buildJsonObject {
-            put("u", trimmedUser)
-            put("p", password)
-        }.toString()
-        vault.write(VAULT_PROTON_CREDS, payload)
-        mutable.value = mutable.value.copy(protonUsername = trimmedUser)
-    }
-
-    fun protonCredentials(): Pair<String, String>? = withPlatformLock(lock) {
-        if (mutable.value.storageError) return@withPlatformLock null
-        readProtonCredentialsInternal()
-    }
-
-    fun clearProtonCredentials() = withPlatformLock(lock) {
-        runCatching { vault.remove(VAULT_PROTON_CREDS) }.onFailure {
-            ConnectionLogStore.append("Vault", "Failed deleting Proton credentials: ${it.message}", isError = true)
-        }
-        if (!mutable.value.storageError) {
-            mutable.value = mutable.value.copy(protonUsername = null)
-        }
-    }
-
-    private fun readProtonCredentialsInternal(): Pair<String, String>? {
-        val raw = try {
-            vault.read(VAULT_PROTON_CREDS)
-        } catch (e: Exception) {
-            ConnectionLogStore.append("Vault", "Corrupt Proton credentials cleared: ${e.message}", isError = true)
-            runCatching { vault.remove(VAULT_PROTON_CREDS) }
-            return null
-        } ?: return null
-
-        val json = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
-        val user = json?.stringOrNull("u")?.trim().orEmpty()
-        val pass = json?.stringOrNull("p").orEmpty()
-        val valid = user.isNotBlank() &&
-            user.length <= 320 &&
-            '\u0000' !in user && '\n' !in user && '\r' !in user &&
-            pass.isNotEmpty() &&
-            pass.length <= 4096 &&
-            '\u0000' !in pass
-        if (!valid) {
-            runCatching { vault.remove(VAULT_PROTON_CREDS) }
-            return null
-        }
-        return user to pass
-    }
-
     private fun clearProfileHasSavedFlag(profileId: String) {
         if (mutable.value.storageError) return
         if (mutable.value.profiles.any { it.id == profileId && it.hasSavedCredentials }) {
@@ -491,9 +417,14 @@ class QobearRepository private constructor(
             runCatching {
                 val p = el.jsonObject
                 val isCustom = p["isCustom"]?.jsonPrimitive?.booleanOrNull ?: false
-                val provider = p.stringOrNull("provider")?.let {
+                val rawProvider = p.stringOrNull("provider")
+                val parsedProvider = rawProvider?.let {
                     runCatching { ProfileProvider.valueOf(it) }.getOrNull()
-                } ?: if (isCustom) ProfileProvider.CUSTOM else ProfileProvider.TUNNELBEAR
+                }
+                if (rawProvider != null && parsedProvider == null && !isCustom) {
+                    return@mapNotNull null
+                }
+                val provider = parsedProvider ?: if (isCustom) ProfileProvider.CUSTOM else ProfileProvider.TUNNELBEAR
                 val parsed = ProfileImporter.parse(
                     name = p.getValue("name").jsonPrimitive.content,
                     text = p.getValue("config").jsonPrimitive.content,
@@ -542,7 +473,6 @@ class QobearRepository private constructor(
     companion object {
         private const val VAULT_CATALOG = "catalog"
         private const val VAULT_COMPANIONS = "companions"
-        private const val VAULT_PROTON_CREDS = "proton_openvpn_creds"
         private const val PROFILE_CRED_PREFIX = "pcred_"
         private val EXCLUDED_COUNTRY_ISOS = setOf("SG", "MX", "JP")
 
@@ -563,5 +493,16 @@ class QobearRepository private constructor(
                     tunnelEngine = tunnelEngine,
                 ).also { instance = it }
             }
+
+        /** Creates a non-singleton repository instance backed by the provided vault (used by isolated tests). */
+        fun createIsolated(
+            context: PlatformContext,
+            vaultStorage: VaultStorage,
+            tunnelEngine: TunnelEngine? = null,
+        ): QobearRepository = QobearRepository(
+            context = context,
+            vault = vaultStorage,
+            tunnelEngine = tunnelEngine,
+        )
     }
 }

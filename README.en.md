@@ -3,7 +3,7 @@
 # ProBearVPN
 
 <p align="center">
-  <strong>Desktop anti-censorship VPN client tailored for Iran's restricted internet — rewritten for Desktop from <a href="https://github.com/Qorvhex/QobearVPN">Qorvhex/QobearVPN</a> with fast, reliable connectivity to Proton & TunnelBear servers</strong>
+  <strong>Desktop anti-censorship VPN client tailored for Iran's restricted internet — rewritten for Desktop from <a href="https://github.com/Qorvhex/QobearVPN">Qorvhex/QobearVPN</a> with fast, reliable connectivity to TunnelBear servers and custom profiles</strong>
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 
 ## Overview
 
-**ProBearVPN** is a **Desktop** rewrite (Windows, macOS, Linux) of the open-source **[Qorvhex/QobearVPN](https://github.com/Qorvhex/QobearVPN)** project. It is purpose-built for **Iran's restricted internet**, providing fast and reliable connections to **Proton VPN** and **TunnelBear** servers alongside custom `.ovpn` / `.zip` profiles.
+**ProBearVPN** is a **Desktop** rewrite (Windows, macOS, Linux) of the open-source **[Qorvhex/QobearVPN](https://github.com/Qorvhex/QobearVPN)** project. It is purpose-built for **Iran's restricted internet**, providing fast and reliable connections to **TunnelBear** servers alongside custom `.ovpn` / `.zip` profiles.
 
 ---
 
@@ -25,7 +25,7 @@
 ### 🚀 Native OpenVPN 3 Daemon & Anti-Censorship
 - **Native C++20 Daemon (`qobear-daemon`)**: Built on OpenVPN 3 for Windows (Wintun + Named Pipe), macOS, and Linux (Unix Domain Socket) for high stability and low-overhead tunneling.
 - **Split-Bypass Local TCP Relay (`SplitBypassRelay`)**: Client-side TCP segmentation and randomized TLS ClientHello timing designed to circumvent heavy DPI filtering.
-- **Proton & TunnelBear + Custom Profiles**: Fast connectivity to **Proton VPN** and **TunnelBear** servers, plus batch `.ovpn` and `.zip` archive import with strict X.509 CA validation and weak-cipher rejection.
+- **TunnelBear + Custom Profiles**: Fast connectivity to **TunnelBear** servers, plus batch `.ovpn` and `.zip` archive import with strict X.509 CA validation and weak-cipher rejection.
 - **DNS & IPv6 Leak Protection**: Custom DNS resolver selection (`Cloudflare`, `Quad9`, `AdGuard`, server-pushed DNS, or custom IPv4) and IPv6 leak blocking while connected.
 
 ### 🌍 Server Discovery & Real TLS Probing
