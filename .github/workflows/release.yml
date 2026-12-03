@@ -64,31 +64,31 @@ jobs:
       - name: Generate and verify SHA256SUMS.txt
         working-directory: release-assets
         run: |
-          sha256sum QobearVPN-Setup-*-win-x64.exe QobearVPN-*-macos-arm64.dmg QobearVPN-*-macos-x64.dmg qobearvpn_*_amd64.deb > SHA256SUMS.txt
+          sha256sum ProBearVPN-Setup-*-win-x64.exe ProBearVPN-*-macos-arm64.dmg ProBearVPN-*-macos-x64.dmg probearvpn_*_amd64.deb > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.secret-and-hygiene-audit.outputs.version }}
-          name: QobearVPN v${{ needs.secret-and-hygiene-audit.outputs.version }}
+          name: ProBearVPN v${{ needs.secret-and-hygiene-audit.outputs.version }}
           fail_on_unmatched_files: true
           body: |
-            ## QobearVPN v${{ needs.secret-and-hygiene-audit.outputs.version }}
+            ## ProBearVPN v${{ needs.secret-and-hygiene-audit.outputs.version }}
 
             ### Downloads
-            - **Windows (x64)**: `QobearVPN-Setup-${{ needs.secret-and-hygiene-audit.outputs.version }}-win-x64.exe`
-            - **macOS (Apple Silicon arm64)**: `QobearVPN-${{ needs.secret-and-hygiene-audit.outputs.version }}-macos-arm64.dmg`
-            - **macOS (Intel x64)**: `QobearVPN-${{ needs.secret-and-hygiene-audit.outputs.version }}-macos-x64.dmg`
-            - **Linux (x64)**: `qobearvpn_${{ needs.secret-and-hygiene-audit.outputs.version }}_amd64.deb`
+            - **Windows (x64)**: `ProBearVPN-Setup-${{ needs.secret-and-hygiene-audit.outputs.version }}-win-x64.exe`
+            - **macOS (Apple Silicon arm64)**: `ProBearVPN-${{ needs.secret-and-hygiene-audit.outputs.version }}-macos-arm64.dmg`
+            - **macOS (Intel x64)**: `ProBearVPN-${{ needs.secret-and-hygiene-audit.outputs.version }}-macos-x64.dmg`
+            - **Linux (x64)**: `probearvpn_${{ needs.secret-and-hygiene-audit.outputs.version }}_amd64.deb`
 
-            > **macOS Gatekeeper Notice (Unsigned Build):** After dragging `QobearVPN.app` to `/Applications`, clear the quarantine attribute before opening:
+            > **macOS Gatekeeper Notice (Unsigned Build):** After dragging `ProBearVPN.app` to `/Applications`, clear the quarantine attribute before opening:
             > ```bash
-            > xattr -cr /Applications/QobearVPN.app
+            > xattr -cr /Applications/ProBearVPN.app
             > ```
           files: |
-            release-assets/QobearVPN-Setup-*-win-x64.exe
-            release-assets/QobearVPN-*-macos-arm64.dmg
-            release-assets/QobearVPN-*-macos-x64.dmg
-            release-assets/qobearvpn_*_amd64.deb
+            release-assets/ProBearVPN-Setup-*-win-x64.exe
+            release-assets/ProBearVPN-*-macos-arm64.dmg
+            release-assets/ProBearVPN-*-macos-x64.dmg
+            release-assets/probearvpn_*_amd64.deb
             release-assets/SHA256SUMS.txt

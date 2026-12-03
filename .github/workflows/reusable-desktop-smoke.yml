@@ -73,11 +73,11 @@ jobs:
           SKIKO_RENDER_API: SOFTWARE
         run: |
           $ver = "${{ inputs.version }}"
-          $exe = (Resolve-Path "packaging/windows/dist/QobearVPN-Setup-$ver-win-x64.exe").Path
-          $installDir = "C:\Temp\QobearInstallVerify"
+          $exe = (Resolve-Path "packaging/windows/dist/ProBearVPN-Setup-$ver-win-x64.exe").Path
+          $installDir = "C:\Temp\ProBearInstallVerify"
           Start-Process -Wait -FilePath $exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/ALLUSERS","/DIR=$installDir"
-          $p = Start-Process -Wait -PassThru -NoNewWindow -FilePath (Join-Path $installDir "QobearVPN.exe") -ArgumentList "--smoke-test"
-          if ($p.ExitCode -ne 0) { throw "Installed QobearVPN.exe --smoke-test failed (exit $($p.ExitCode))" }
+          $p = Start-Process -Wait -PassThru -NoNewWindow -FilePath (Join-Path $installDir "ProBearVPN.exe") -ArgumentList "--smoke-test"
+          if ($p.ExitCode -ne 0) { throw "Installed ProBearVPN.exe --smoke-test failed (exit $($p.ExitCode))" }
           Start-Process -Wait -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"
 
       - name: Upload Windows installer
@@ -85,7 +85,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-win-x64
-          path: packaging/windows/dist/QobearVPN-Setup-*-win-x64.exe
+          path: packaging/windows/dist/ProBearVPN-Setup-*-win-x64.exe
           if-no-files-found: error
 
   build-and-smoke-macos:
@@ -138,7 +138,7 @@ jobs:
           ./gradlew :desktopApp:packageDmg -PskipNativeBuild=true "-PpackageVersion=$VER" --console=plain
           DMG_PATH=$(find desktopApp/build/compose/binaries/main/dmg -name "*.dmg" | head -n 1)
           mkdir -p dist-macos
-          cp "$DMG_PATH" "dist-macos/QobearVPN-$VER-macos-${{ matrix.arch }}.dmg"
+          cp "$DMG_PATH" "dist-macos/ProBearVPN-$VER-macos-${{ matrix.arch }}.dmg"
 
       - name: Mount .dmg, verify arch, and run --smoke-test
         env:
@@ -147,32 +147,32 @@ jobs:
           set -x
           DMG_PATH=$(find dist-macos -name "*.dmg" | head -n 1)
           test -n "$DMG_PATH"
-          hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint /tmp/qobear-mnt
-          file /tmp/qobear-mnt/QobearVPN.app/Contents/MacOS/QobearVPN | grep -q "${{ matrix.cmake_arch }}"
-          DAEMON_BIN=$(find /tmp/qobear-mnt/QobearVPN.app -name "qobear-daemon" -type f | head -n 1)
+          hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint /tmp/probear-mnt
+          file /tmp/probear-mnt/ProBearVPN.app/Contents/MacOS/ProBearVPN | grep -q "${{ matrix.cmake_arch }}"
+          DAEMON_BIN=$(find /tmp/probear-mnt/ProBearVPN.app -name "qobear-daemon" -type f | head -n 1)
           test -n "$DAEMON_BIN"
           file "$DAEMON_BIN" | grep -q "${{ matrix.cmake_arch }}"
           test -f "$DAEMON_BIN"
-          rm -rf /tmp/QobearVPN-verify.app
-          ditto /tmp/qobear-mnt/QobearVPN.app /tmp/QobearVPN-verify.app
-          xattr -cr /tmp/QobearVPN-verify.app || true
-          /tmp/QobearVPN-verify.app/Contents/MacOS/QobearVPN --smoke-test --smoke-dir /tmp/qobear-smoke-data
-          VERIFY_DAEMON=$(find /tmp/QobearVPN-verify.app -name "qobear-daemon" -type f | head -n 1)
+          rm -rf /tmp/ProBearVPN-verify.app
+          ditto /tmp/probear-mnt/ProBearVPN.app /tmp/ProBearVPN-verify.app
+          xattr -cr /tmp/ProBearVPN-verify.app || true
+          /tmp/ProBearVPN-verify.app/Contents/MacOS/ProBearVPN --smoke-test --smoke-dir /tmp/probear-smoke-data
+          VERIFY_DAEMON=$(find /tmp/ProBearVPN-verify.app -name "qobear-daemon" -type f | head -n 1)
           test -x "$VERIFY_DAEMON"
           ! pgrep -x qobear-daemon
 
       - name: Unmount .dmg & clean up
         if: always()
         run: |
-          hdiutil detach /tmp/qobear-mnt -force || true
-          rm -rf /tmp/QobearVPN-verify.app /tmp/qobear-smoke-data
+          hdiutil detach /tmp/probear-mnt -force || true
+          rm -rf /tmp/ProBearVPN-verify.app /tmp/probear-smoke-data
 
       - name: Upload macOS .dmg
         if: inputs.upload_artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-macos-${{ matrix.arch }}
-          path: dist-macos/QobearVPN-*-macos-${{ matrix.arch }}.dmg
+          path: dist-macos/ProBearVPN-*-macos-${{ matrix.arch }}.dmg
           if-no-files-found: error
 
   build-and-smoke-linux-x64:
@@ -219,7 +219,7 @@ jobs:
           ./gradlew :desktopApp:packageDeb -PskipNativeBuild=true "-PpackageVersion=$VER" --console=plain
           DEB_PATH=$(find desktopApp/build/compose/binaries/main/deb -name "*.deb" | head -n 1)
           mkdir -p dist-linux
-          cp "$DEB_PATH" "dist-linux/qobearvpn_${VER}_amd64.deb"
+          cp "$DEB_PATH" "dist-linux/probearvpn_${VER}_amd64.deb"
 
       - name: Install .deb and run --smoke-test
         env:
@@ -230,21 +230,21 @@ jobs:
           test -n "$DEB_PATH"
           sudo mkdir -p /usr/share/desktop-directories
           sudo apt-get install -y "./$DEB_PATH"
-          APP_BIN=$(find /opt/qobearvpn/bin -maxdepth 1 -type f -executable | head -n 1)
+          APP_BIN=$(find /opt/probearvpn/bin -maxdepth 1 -type f -executable | head -n 1)
           test -n "$APP_BIN"
           test -x "$APP_BIN"
-          DAEMON_BIN=$(find /opt/qobearvpn -name "qobear-daemon" -type f | head -n 1)
+          DAEMON_BIN=$(find /opt/probearvpn -name "qobear-daemon" -type f | head -n 1)
           test -n "$DAEMON_BIN"
           if [ ! -x "$DAEMON_BIN" ]; then sudo chmod +x "$DAEMON_BIN"; fi
           test -x "$DAEMON_BIN"
           xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" "$APP_BIN" --smoke-test
           ! pgrep -x qobear-daemon
-          sudo apt-get remove -y qobearvpn
+          sudo apt-get remove -y probearvpn
 
       - name: Upload Linux .deb
         if: inputs.upload_artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-linux-x64
-          path: dist-linux/qobearvpn_*_amd64.deb
+          path: dist-linux/probearvpn_*_amd64.deb
           if-no-files-found: error
