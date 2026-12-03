@@ -251,6 +251,7 @@ jobs:
         run: |
           DEB_PATH=$(find dist-linux -name "*.deb" | head -n 1)
           test -n "$DEB_PATH"
+          sudo mkdir -p /usr/share/desktop-directories
           sudo apt-get install -y "./$DEB_PATH"
           test -x /opt/qobearvpn/bin/QobearVPN
           DAEMON_BIN=$(find /opt/qobearvpn -name "qobear-daemon" -type f | head -n 1)
