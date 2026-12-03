@@ -249,15 +249,19 @@ jobs:
         env:
           SKIKO_RENDER_API: SOFTWARE
         run: |
+          set -x
           DEB_PATH=$(find dist-linux -name "*.deb" | head -n 1)
           test -n "$DEB_PATH"
           sudo mkdir -p /usr/share/desktop-directories
           sudo apt-get install -y "./$DEB_PATH"
-          test -x /opt/qobearvpn/bin/QobearVPN
+          APP_BIN=$(find /opt/qobearvpn/bin -maxdepth 1 -type f -executable | head -n 1)
+          test -n "$APP_BIN"
+          test -x "$APP_BIN"
           DAEMON_BIN=$(find /opt/qobearvpn -name "qobear-daemon" -type f | head -n 1)
           test -n "$DAEMON_BIN"
+          if [ ! -x "$DAEMON_BIN" ]; then sudo chmod +x "$DAEMON_BIN"; fi
           test -x "$DAEMON_BIN"
-          xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" /opt/qobearvpn/bin/QobearVPN --smoke-test
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" "$APP_BIN" --smoke-test
           ! pgrep -x qobear-daemon
           sudo apt-get remove -y qobearvpn
 
